@@ -29,9 +29,9 @@ BG = "#F5F8FC"
 CARD = "#FFFFFF"
 CARD_2 = "#F2F2F7"
 BORDER = "#E5E5EA"
-TEXT = "#1C1C1E"
-MUTED = "#8E8E93"
-FAINT = "#C7C7CC"
+TEXT = "#000000"
+MUTED = "#000000"
+FAINT = "#000000"
 ACCENT = "#007AFF"
 ACCENT_HOVER = "#0066CC"
 OK = "#34C759"
@@ -219,7 +219,7 @@ class SettingsWindow:
         title.pack(anchor="w", padx=24, pady=(20, 4))
         sub = ctk.CTkLabel(
             self.top, text="所有设置只保存在本机，不会上传；修改后即时生效。",
-            font=ctk.CTkFont(FONT_UI, 13), text_color=MUTED,
+            font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED,
         )
         sub.pack(anchor="w", padx=24, pady=(0, 12))
 
@@ -233,11 +233,11 @@ class SettingsWindow:
             row, values=list(ENGINE_LABELS.keys()), variable=self.engine_var,
             width=190, height=32, fg_color=CARD_2, button_color=CARD_2,
             button_hover_color=BORDER, dropdown_fg_color=CARD, text_color=TEXT,
-            font=ctk.CTkFont(FONT_UI, 14),
+            font=ctk.CTkFont(FONT_UI, 16),
         ).pack(side="right")
         hint = ctk.CTkLabel(
             body, text="系统 OCR：进程内调用，约 0.015 秒/次，最快；Tesseract：约 0.25 秒/次，兼容性好；RapidOCR：最准但约 1 秒/次。",
-            font=ctk.CTkFont(FONT_UI, 13), text_color=MUTED, wraplength=470, justify="left",
+            font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED, wraplength=470, justify="left",
         )
         hint.pack(anchor="w", padx=24, pady=(2, 6))
 
@@ -254,7 +254,7 @@ class SettingsWindow:
         ctk.CTkLabel(
             body,
             text="系统 OCR 会按区域面积自动缩放，这一项对它不生效；只有 Tesseract 使用这里的倍数。",
-            font=ctk.CTkFont(FONT_UI, 13), text_color=MUTED, wraplength=470, justify="left",
+            font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED, wraplength=470, justify="left",
         ).pack(anchor="w", padx=36, pady=(2, 0))
 
         # 开关组
@@ -280,33 +280,33 @@ class SettingsWindow:
         row3 = self._row(body, "命中后自动停止")
         self.stop_entry = ctk.CTkEntry(
             row3, width=90, height=32, fg_color=CARD_2, border_color=BORDER,
-            font=ctk.CTkFont(FONT_MONO, 14),
+            font=ctk.CTkFont(FONT_MONO, 16),
         )
         self.stop_entry.insert(0, str(cfg.get("auto_stop_after")))
         self.stop_entry.pack(side="right")
-        ctk.CTkLabel(row3, text="秒（0 表示不停止）", font=ctk.CTkFont(FONT_UI, 13), text_color=MUTED).pack(side="right", padx=(0, 8))
+        ctk.CTkLabel(row3, text="秒（0 表示不停止）", font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED).pack(side="right", padx=(0, 8))
 
         # 连续确认
         row4 = self._row(body, "连续确认帧数")
         self.confirm_entry = ctk.CTkEntry(
             row4, width=90, height=32, fg_color=CARD_2, border_color=BORDER,
-            font=ctk.CTkFont(FONT_MONO, 14),
+            font=ctk.CTkFont(FONT_MONO, 16),
         )
         self.confirm_entry.insert(0, str(cfg.get("confirm_frames")))
         self.confirm_entry.pack(side="right")
-        ctk.CTkLabel(row4, text="帧（1 = 立即确认）", font=ctk.CTkFont(FONT_UI, 13), text_color=MUTED).pack(side="right", padx=(0, 8))
+        ctk.CTkLabel(row4, text="帧（1 = 立即确认）", font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED).pack(side="right", padx=(0, 8))
 
         # Tesseract 路径
         row5 = self._row(body, "Tesseract 路径")
         btn_browse = ctk.CTkButton(
             row5, text="浏览", width=64, height=32, fg_color=BTN_SOFT, hover_color=BTN_SOFT_HOVER,
             text_color=TEXT, border_width=1, border_color=BORDER,
-            font=ctk.CTkFont(FONT_UI, 13), command=self._browse_tesseract,
+            font=ctk.CTkFont(FONT_UI, 15), command=self._browse_tesseract,
         )
         btn_browse.pack(side="right")
         self.tess_entry = ctk.CTkEntry(
             row5, width=250, height=32, fg_color=CARD_2, border_color=BORDER,
-            font=ctk.CTkFont(FONT_UI, 13), placeholder_text="留空自动探测",
+            font=ctk.CTkFont(FONT_UI, 15), placeholder_text="留空自动探测",
         )
         self.tess_entry.insert(0, cfg.get("tesseract_path") or "")
         self.tess_entry.pack(side="right", padx=(0, 8))
@@ -316,28 +316,28 @@ class SettingsWindow:
         footer.pack(fill="x", padx=24, pady=(0, 18))
         ctk.CTkButton(
             footer, text="保存设置", height=40, corner_radius=20, fg_color=ACCENT, hover_color=ACCENT_HOVER,
-            text_color="#FFFFFF", font=ctk.CTkFont(FONT_UI, 15, "bold"), command=self._save,
+            text_color="#FFFFFF", font=ctk.CTkFont(FONT_UI, 17, "bold"), command=self._save,
         ).pack(side="right")
         ctk.CTkButton(
             footer, text="取消", height=40, width=90, corner_radius=20, fg_color=BTN_SOFT,
             hover_color=BTN_SOFT_HOVER, text_color=TEXT, border_width=1, border_color=BORDER,
-            font=ctk.CTkFont(FONT_UI, 15), command=self.top.destroy,
+            font=ctk.CTkFont(FONT_UI, 17), command=self.top.destroy,
         ).pack(side="right", padx=(0, 10))
 
     # ---- 小组件 ----
     def _row(self, parent, label: str):
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.pack(fill="x", padx=12, pady=(10, 0))
-        ctk.CTkLabel(frame, text=label, font=ctk.CTkFont(FONT_UI, 15), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(frame, text=label, font=ctk.CTkFont(FONT_UI, 17), text_color=TEXT).pack(side="left")
         return frame
 
     def _slider(self, parent, label, frm, to, value, unit):
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.pack(fill="x", padx=12, pady=(14, 0))
-        ctk.CTkLabel(frame, text=label, font=ctk.CTkFont(FONT_UI, 15), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(frame, text=label, font=ctk.CTkFont(FONT_UI, 17), text_color=TEXT).pack(side="left")
 
         value_label = ctk.CTkLabel(
-            frame, text=f"{int(value)}{unit}", font=ctk.CTkFont(FONT_MONO, 14), text_color=MUTED, width=70,
+            frame, text=f"{int(value)}{unit}", font=ctk.CTkFont(FONT_MONO, 16), text_color=MUTED, width=70,
         )
         value_label.pack(side="right")
 
@@ -363,8 +363,8 @@ class SettingsWindow:
         frame.pack(fill="x", padx=12, pady=(12, 0))
         left = ctk.CTkFrame(frame, fg_color="transparent")
         left.pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(left, text=title, font=ctk.CTkFont(FONT_UI, 15), text_color=TEXT).pack(anchor="w")
-        ctk.CTkLabel(left, text=desc, font=ctk.CTkFont(FONT_UI, 13), text_color=MUTED).pack(anchor="w")
+        ctk.CTkLabel(left, text=title, font=ctk.CTkFont(FONT_UI, 17), text_color=TEXT).pack(anchor="w")
+        ctk.CTkLabel(left, text=desc, font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED).pack(anchor="w")
         ctk.CTkSwitch(
             frame, text="", variable=var, width=44, switch_width=44, switch_height=22,
             progress_color=ACCENT, button_color=ACCENT, fg_color=BORDER,
@@ -457,20 +457,20 @@ class MainWindow:
         header.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(
-            header, text=APP_TITLE, font=ctk.CTkFont(FONT_EN, 33, "bold"), text_color=TEXT,
+            header, text=APP_TITLE, font=ctk.CTkFont(FONT_EN, 36, "bold"), text_color=TEXT,
         ).grid(row=0, column=0, sticky="w")
 
         right = ctk.CTkFrame(header, fg_color="transparent")
         right.grid(row=0, column=2, sticky="e")
 
         self.status_pill = ctk.CTkLabel(
-            right, text="●  就绪", font=ctk.CTkFont(FONT_UI, 13, "bold"),
+            right, text="●  就绪", font=ctk.CTkFont(FONT_UI, 15, "bold"),
             text_color=OK, height=28,
         )
         self.status_pill.pack(side="right")
 
         self.engine_pill = ctk.CTkLabel(
-            right, text="系统 OCR", font=ctk.CTkFont(FONT_UI, 13),
+            right, text="系统 OCR", font=ctk.CTkFont(FONT_UI, 15),
             text_color=FAINT, height=28,
         )
         self.engine_pill.pack(side="right", padx=(0, 18))
@@ -478,7 +478,7 @@ class MainWindow:
         # 版本提示：默认隐藏，检测到新版本才显示（排在右侧控件左边）
         self._update_page = ""
         self.update_hint = ctk.CTkLabel(
-            right, text="", font=ctk.CTkFont(FONT_UI, 13, "bold"),
+            right, text="", font=ctk.CTkFont(FONT_UI, 15, "bold"),
             text_color=ACCENT, cursor="hand2",
         )
         self.update_hint.bind("<Button-1>", self._open_update_page)
@@ -525,13 +525,13 @@ class MainWindow:
 
         self.preview_label = ctk.CTkLabel(
             inner, text="尚未框选",
-            font=ctk.CTkFont(FONT_UI, 12), text_color=FAINT,
+            font=ctk.CTkFont(FONT_UI, 14), text_color=FAINT,
             fg_color=SOFT_BG, corner_radius=14, width=300, height=82,
         )
         self.preview_label.pack(fill="x", pady=(0, 12))
 
         self.area_label = ctk.CTkLabel(
-            inner, text=self._area_text(), font=ctk.CTkFont(FONT_MONO, 13), text_color=MUTED,
+            inner, text=self._area_text(), font=ctk.CTkFont(FONT_MONO, 15), text_color=MUTED,
         )
         self.area_label.pack(fill="x", pady=(0, 12))
 
@@ -549,7 +549,7 @@ class MainWindow:
         inner2.pack(fill="x", padx=20, pady=(6, 20))
 
         self.engine_desc = ctk.CTkLabel(
-            inner2, text="引擎检查中…", font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED,
+            inner2, text="引擎检查中…", font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
             anchor="w", wraplength=300, justify="left",
         )
         self.engine_desc.pack(fill="x", pady=(0, 14))
@@ -557,10 +557,10 @@ class MainWindow:
         interval_row = ctk.CTkFrame(inner2, fg_color="transparent")
         interval_row.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(
-            interval_row, text="扫描间隔", font=ctk.CTkFont(FONT_UI, 13), text_color=TEXT,
+            interval_row, text="扫描间隔", font=ctk.CTkFont(FONT_UI, 15), text_color=TEXT,
         ).pack(side="left")
         self.interval_show = ctk.CTkLabel(
-            interval_row, text=f"{self.cfg.get('interval_ms')} ms", font=ctk.CTkFont(FONT_MONO, 12), text_color=MUTED,
+            interval_row, text=f"{self.cfg.get('interval_ms')} ms", font=ctk.CTkFont(FONT_MONO, 14), text_color=MUTED,
         )
         self.interval_show.pack(side="right")
 
@@ -587,7 +587,7 @@ class MainWindow:
         self.code_label.pack(fill="x")
 
         self.result_hint = ctk.CTkLabel(
-            inner3, text="等待开始识别", font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED, anchor="w",
+            inner3, text="等待开始识别", font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED, anchor="w",
         )
         self.result_hint.pack(fill="x", pady=(10, 12))
 
@@ -597,7 +597,7 @@ class MainWindow:
         self.copy_btn.pack(side="left")
         self.copy_btn.configure(state="disabled")
         self.scan_label = ctk.CTkLabel(
-            act_row, text="扫描 0 次 · 单轮 0 ms", font=ctk.CTkFont(FONT_MONO, 12), text_color=FAINT,
+            act_row, text="扫描 0 次 · 单轮 0 ms", font=ctk.CTkFont(FONT_MONO, 14), text_color=FAINT,
         )
         self.scan_label.pack(side="right")
 
@@ -607,15 +607,15 @@ class MainWindow:
         hist_head = ctk.CTkFrame(card_hist, fg_color="transparent")
         hist_head.pack(fill="x", padx=20, pady=(20, 0))
         ctk.CTkLabel(
-            hist_head, text="本次运行命中的房间码", font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED,
+            hist_head, text="本次运行命中的房间码", font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
         ).pack(side="left")
-        self._secondary_btn(hist_head, "清空", self.clear_history, height=24, width=50, font_size=11).pack(side="right")
+        self._secondary_btn(hist_head, "清空", self.clear_history, height=32, width=76, font_size=14).pack(side="right")
 
         self.history_frame = ctk.CTkScrollableFrame(card_hist, fg_color=SOFT_BG, corner_radius=14)
         self.history_frame.pack(fill="both", expand=True, padx=20, pady=(10, 20))
         self.history_empty = ctk.CTkLabel(
             self.history_frame, text="暂无记录",
-            font=ctk.CTkFont(FONT_UI, 12), text_color=FAINT,
+            font=ctk.CTkFont(FONT_UI, 14), text_color=FAINT,
         )
         self.history_empty.pack(pady=44)
 
@@ -626,13 +626,13 @@ class MainWindow:
 
         self.main_btn = ctk.CTkButton(
             footer, text="开始识别  F6", height=46, width=206, corner_radius=23,
-            fg_color=ACCENT, hover_color=ACCENT_HOVER, font=ctk.CTkFont(FONT_UI, 15, "bold"),
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, font=ctk.CTkFont(FONT_UI, 17, "bold"),
             text_color="#FFFFFF", command=self.toggle_running,
         )
         self.main_btn.grid(row=0, column=0, sticky="w")
 
         self.footer_hint = ctk.CTkLabel(
-            footer, text="F6  开始 / 停止      F7  框选区域", font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED,
+            footer, text="F6  开始 / 停止      F7  框选区域", font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
         )
         self.footer_hint.grid(row=0, column=1, sticky="e")
 
@@ -658,7 +658,7 @@ class MainWindow:
             head,
             text="屏幕房间码识别 · Windows 10 / 11 · 开源免费 · MIT License · "
                  "github.com/Escanorrepo/VALORANT-RoomLens-contributors",
-            font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED, justify="left", anchor="w",
+            font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED, justify="left", anchor="w",
         ).pack(anchor="w", pady=(4, 0))
 
         card = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
@@ -667,12 +667,12 @@ class MainWindow:
         head2.pack(fill="x", padx=20, pady=(14, 0))
         ctk.CTkLabel(
             head2, text="使用前须知 · 免责声明",
-            font=ctk.CTkFont(FONT_UI, 13, "bold"), text_color=DANGER,
+            font=ctk.CTkFont(FONT_UI, 15, "bold"), text_color=DANGER,
         ).pack(side="left")
 
         box = ctk.CTkTextbox(
             card, fg_color=SOFT_BG, border_width=0, corner_radius=14,
-            wrap="word", font=ctk.CTkFont(FONT_UI, 13), text_color=TEXT,
+            wrap="word", font=ctk.CTkFont(FONT_UI, 15), text_color=TEXT,
         )
         box.pack(fill="both", expand=True, padx=20, pady=(10, 16))
         box.insert("1.0", _dis.DISCLAIMER_TEXT if _dis else "免责声明文本不可用")
@@ -686,7 +686,7 @@ class MainWindow:
         ctk.CTkLabel(
             info,
             text="只读屏幕像素 · 不注入进程 · 不修改游戏客户端 · 无账号 · 仅可选版本检查联网",
-            font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED,
+            font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
         ).pack(side="right")
 
     def _switch_page(self, index: int) -> None:
@@ -708,7 +708,7 @@ class MainWindow:
         card = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
         head = ctk.CTkFrame(card, fg_color="transparent")
         head.pack(fill="x", padx=20, pady=(18, 0))
-        ctk.CTkLabel(head, text=title, font=ctk.CTkFont(FONT_UI, 13, "bold"), text_color=MUTED).pack(side="left")
+        ctk.CTkLabel(head, text=title, font=ctk.CTkFont(FONT_UI, 15, "bold"), text_color=MUTED).pack(side="left")
         return card
 
     def _secondary_btn(self, parent, text: str, command, height: int = 34, width: int = 0,
@@ -901,15 +901,15 @@ class MainWindow:
         row = ctk.CTkFrame(self.history_frame, fg_color=CARD_2, corner_radius=12)
         row.pack(fill="x", pady=4, padx=2)
         ctk.CTkLabel(
-            row, text=time.strftime("%H:%M:%S"), font=ctk.CTkFont(FONT_MONO, 13), text_color=MUTED, width=70,
+            row, text=time.strftime("%H:%M:%S"), font=ctk.CTkFont(FONT_MONO, 15), text_color=MUTED, width=70,
         ).pack(side="left", padx=(12, 6), pady=8)
         ctk.CTkLabel(
-            row, text=code, font=ctk.CTkFont(FONT_MONO, 17, "bold"), text_color=TEXT,
+            row, text=code, font=ctk.CTkFont(FONT_MONO, 19, "bold"), text_color=TEXT,
         ).pack(side="left", pady=8)
         ctk.CTkButton(
             row, text="复制", width=52, height=26, corner_radius=12, fg_color="transparent",
             hover_color=BORDER, border_width=1, border_color=BORDER, text_color=TEXT,
-            font=ctk.CTkFont(FONT_UI, 13), command=lambda c=code: self._copy_code(c),
+            font=ctk.CTkFont(FONT_UI, 15), command=lambda c=code: self._copy_code(c),
         ).pack(side="right", padx=10)
 
         # 限制历史条数：一次收集、从最旧的开始批量删，避免循环里反复重取子控件

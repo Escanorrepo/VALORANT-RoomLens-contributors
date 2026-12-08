@@ -9,7 +9,7 @@ from __future__ import annotations
 import customtkinter as ctk
 
 TRACK = "#E9E9EB"
-TEXT = "#1C1C1E"
+TEXT = "#000000"
 ACCENT = "#007AFF"
 ACCENT_HOVER = "#0066CC"
 HOVER_LIGHT = "#DCDCE0"
@@ -50,7 +50,7 @@ class SegmentedTabBar(ctk.CTkFrame):
                 fg_color=ACCENT if i == 0 else TRACK,
                 hover_color=ACCENT_HOVER if i == 0 else HOVER_LIGHT,
                 text_color="#FFFFFF" if i == 0 else TEXT,
-                font=ctk.CTkFont(FONT_UI, 16, "bold"),
+                font=ctk.CTkFont(FONT_UI, 18, "bold"),
                 command=lambda i=i: self.select(i),
             )
             btn.place(x=pad + i * seg_width, y=pad)

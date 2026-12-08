@@ -11,8 +11,8 @@ BG = "#F2F2F7"
 CARD = "#FFFFFF"
 SOFT = "#F2F2F7"
 BORDER = "#E5E5EA"
-TEXT = "#1C1C1E"
-MUTED = "#8E8E93"
+TEXT = "#000000"
+MUTED = "#000000"
 DANGER = "#FF3B30"
 ACCENT = "#007AFF"
 ACCENT_HOVER = "#0066CC"
@@ -72,12 +72,12 @@ def show_disclaimer(root) -> bool:
 
     ctk.CTkLabel(
         card, text="本工具没有做过任何反作弊测试，请自行判断并承担使用风险。",
-        font=ctk.CTkFont(FONT_UI, 13), text_color=DANGER,
+        font=ctk.CTkFont(FONT_UI, 15), text_color=DANGER,
     ).pack(anchor="w", padx=24, pady=(0, 10))
 
     body = ctk.CTkTextbox(
         card, fg_color=SOFT, border_width=0, corner_radius=10,
-        wrap="word", font=ctk.CTkFont(FONT_UI, 13), text_color=TEXT,
+        wrap="word", font=ctk.CTkFont(FONT_UI, 15), text_color=TEXT,
     )
     body.pack(fill="both", expand=True, padx=24, pady=(0, 12))
     body.insert("1.0", DISCLAIMER_TEXT)
