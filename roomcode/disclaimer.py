@@ -30,9 +30,9 @@ DISCLAIMER_TEXT = """【免责声明】
 3. 是否在开启反作弊的环境中使用本工具，由使用者自行判断。由此产生的账号封禁、处罚或其他任何直接、间接后果，均由使用者自行承担；作者不提供任何形式的保证，也不承担任何责任。
 
 4. 请遵守游戏服务条款以及当地法律法规。若不同意以上任何一条，请不要使用本程序。
-
-点击下方「我已知悉，自行承担风险」，表示你已阅读、理解并接受上述全部内容。
 """
+
+DISCLAIMER_ACCEPT_HINT = "点击下方「我已知悉，自行承担风险」，表示你已阅读、理解并接受上述全部内容。"
 
 
 def show_disclaimer(root) -> bool:
@@ -80,7 +80,7 @@ def show_disclaimer(root) -> bool:
         wrap="word", font=ctk.CTkFont(FONT_UI, 15), text_color=TEXT,
     )
     body.pack(fill="both", expand=True, padx=24, pady=(0, 12))
-    body.insert("1.0", DISCLAIMER_TEXT)
+    body.insert("1.0", DISCLAIMER_TEXT + "\n\n" + DISCLAIMER_ACCEPT_HINT)
     body.configure(state="disabled")
 
     btns = ctk.CTkFrame(card, fg_color="transparent")

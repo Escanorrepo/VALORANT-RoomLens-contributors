@@ -656,10 +656,14 @@ class MainWindow:
         ).pack(anchor="w")
         ctk.CTkLabel(
             head,
-            text="屏幕房间码识别 · Windows 10 / 11 · 开源免费 · MIT License · "
-                 "github.com/Escanorrepo/VALORANT-RoomLens-contributors",
+            text="屏幕房间码识别 · Windows 10 / 11 · 开源免费 · MIT License",
             font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED, justify="left", anchor="w",
         ).pack(anchor="w", pady=(4, 0))
+        ctk.CTkLabel(
+            head,
+            text="作者：Escanorrepo    github.com/Escanorrepo/VALORANT-RoomLens-contributors",
+            font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED, justify="left", anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
 
         card = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
         card.grid(row=1, column=0, sticky="nsew")
@@ -680,14 +684,11 @@ class MainWindow:
 
         info = ctk.CTkFrame(wrap, fg_color="transparent")
         info.grid(row=2, column=0, sticky="ew", pady=(10, 0))
-        self._secondary_btn(
-            info, "打开 GitHub 仓库", self._open_repo, height=32, font_size=12,
-        ).pack(side="left")
         ctk.CTkLabel(
             info,
             text="只读屏幕像素 · 不注入进程 · 不修改游戏客户端 · 无账号 · 仅可选版本检查联网",
             font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
-        ).pack(side="right")
+        ).pack(side="left")
 
     def _switch_page(self, index: int) -> None:
         """分段页签切换页面。"""
