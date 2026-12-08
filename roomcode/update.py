@@ -16,7 +16,7 @@ from . import __version__
 
 # 仓库地址：格式 "用户名/仓库名"。留空则完全不检查。
 # 建好仓库后改这一行即可（也可以在 config.json 的 update_repo 里覆盖）。
-DEFAULT_REPO = "Escanorrepo/VALORANT-RoomLens"
+DEFAULT_REPO = "Escanorrepo/VALORANT-RoomLens-contributors"
 
 API_LATEST = "https://api.github.com/repos/{repo}/releases/latest"
 

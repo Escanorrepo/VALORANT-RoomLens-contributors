@@ -2,7 +2,7 @@
 
 **极速屏幕房间码识别 · Windows · 开源 · 免费**
 
-[![Release](https://img.shields.io/github/v/release/Escanorrepo/VALORANT-RoomLens?style=flat-square&color=0f172a)](https://github.com/Escanorrepo/VALORANT-RoomLens/releases)
+[![Release](https://img.shields.io/github/v/release/Escanorrepo/VALORANT-RoomLens-contributors?style=flat-square&color=0f172a)](https://github.com/Escanorrepo/VALORANT-RoomLens-contributors/releases)
 [![License](https://img.shields.io/badge/license-MIT-0f172a?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-8b93a1?style=flat-square)]()
 [![Python](https://img.shields.io/badge/python-3.10%2B-8b93a1?style=flat-square)]()
@@ -20,7 +20,7 @@
 
 **VALORANT RoomLens** 是给《无畏契约》(VALORANT) 玩家用的房间码识别工具。开黑前，好友发来的房间码通常出现在聊天窗或邀请弹窗里，一边看一边手打很容易敲错；这个工具只盯住屏幕上的那一小块区域，认出 6 位房间码后直接放进剪贴板，`Ctrl+V` 就能粘贴。
 
-项目由 [**Escanorrepo**](https://github.com/Escanorrepo) 发起并维护；参与开发、测试、文档和本地化的贡献者统称 **VALORANT-RoomLens-contributors**。代码、Issue、Pull Request 都在公开仓库里协作，任何人都可以提交改进。
+仓库叫 **VALORANT-RoomLens-contributors**，由 [Escanorrepo](https://github.com/Escanorrepo) 建立并维护。贡献者目前就是作者本人：代码、测试、文档与发布都由一个人完成。仓库对外开放，欢迎其他玩家提 Issue 或 Pull Request。
 
 程序只读取屏幕像素，不读写游戏内存、不注入进程、不修改游戏客户端；与 Riot Games、腾讯及《无畏契约》官方没有任何关联，也未获其背书。
 
@@ -56,7 +56,7 @@
 ### 方式二：从源码运行
 
 ```powershell
-git clone https://github.com/Escanorrepo/VALORANT-RoomLens.git
+git clone https://github.com/Escanorrepo/VALORANT-RoomLens-contributors.git
 cd VALORANT-RoomLens
 python -m pip install -r requirements.txt
 python app.py

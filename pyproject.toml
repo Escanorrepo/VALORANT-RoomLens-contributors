@@ -34,9 +34,9 @@ highaccuracy = ["rapidocr-onnxruntime>=1.4", "onnxruntime>=1.16"]
 dev = ["pyinstaller>=6.0"]
 
 [project.urls]
-Homepage = "https://github.com/Escanorrepo/VALORANT-RoomLens"
-Repository = "https://github.com/Escanorrepo/VALORANT-RoomLens"
-Issues = "https://github.com/Escanorrepo/VALORANT-RoomLens/issues"
+Homepage = "https://github.com/Escanorrepo/VALORANT-RoomLens-contributors"
+Repository = "https://github.com/Escanorrepo/VALORANT-RoomLens-contributors"
+Issues = "https://github.com/Escanorrepo/VALORANT-RoomLens-contributors/issues"
 
 [tool.setuptools]
 py-modules = ["app"]
