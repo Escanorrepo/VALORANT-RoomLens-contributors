@@ -28,10 +28,13 @@ DEFAULTS = {
     "theme": "light",
     "hotkey_toggle": True,            # F6 开始/停止
     "hotkey_area": True,              # F7 框选区域
+    "hotkey_toggle_key": "F6",        # 开始/停止用哪个键（F1~F12）
+    "hotkey_area_key": "F7",          # 框选区域用哪个键（F1~F12）
     "history_limit": 50,
     "check_update": True,             # 启动时检查新版本（只读请求，可关闭）
     "update_repo": "",                # "用户名/仓库名"，留空则不检查
     "disclaimer_accepted": False,     # 是否已确认免责声明（首次启动弹窗）
+    "window_geometry": "",            # 上次关闭时的窗口位置与大小，如 "1180x820+300+120"
 }
 
 

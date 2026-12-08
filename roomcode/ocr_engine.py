@@ -63,32 +63,72 @@ def extract_bundled_tesseract() -> Path | None:
     """仓库/发布包里带的是 tools/Tesseract-OCR.zip，首次调用时解压到用户缓存目录。
 
     只在找不到现成引擎、且压缩包存在时执行一次；解压后直接命中缓存，后续零开销。
+    用锁保护：后台预热线程正在解压时，识别线程不要跟着再解一遍。
     """
     target_dir = data_dir() / "engine" / "Tesseract-OCR"
     exe = target_dir / "tesseract.exe"
     if exe.is_file():
         return exe
 
-    here = app_dir()
-    bundled = Path(getattr(sys, "_MEIPASS", here))
-    for base in (bundled, here):
-        archive = base / "tools" / "Tesseract-OCR.zip"
-        if not archive.is_file():
-            continue
-        try:
-            import zipfile
-
-            root = data_dir() / "engine"
-            root.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(archive) as zf:
-                zf.extractall(root)
-        except Exception:
-            return None
+    if not _EXTRACT_LOCK.acquire(blocking=False):
+        # 另一个线程正在解压，等它完成即可，这里不阻塞识别线程
+        return None
+    try:
         if exe.is_file():
             return exe
-        for p in root.rglob("tesseract.exe"):
-            return p
-    return None
+        here = app_dir()
+        bundled = Path(getattr(sys, "_MEIPASS", here))
+        for base in (bundled, here):
+            archive = base / "tools" / "Tesseract-OCR.zip"
+            if not archive.is_file():
+                continue
+            try:
+                import zipfile
+
+                root = data_dir() / "engine"
+                root.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(archive) as zf:
+                    zf.extractall(root)
+            except Exception:
+                return None
+            if exe.is_file():
+                return exe
+            for p in root.rglob("tesseract.exe"):
+                return p
+        return None
+    finally:
+        _EXTRACT_LOCK.release()
+
+
+_EXTRACT_LOCK = threading.Lock()
+_PREWARM_STARTED = False
+
+
+def prewarm_tesseract() -> bool:
+    """启动时后台把自带的 Tesseract 解压好。
+
+    之前是在第一次识别时同步解压，30MB 压缩包在地速磁盘上要 1~3 秒，
+    用户看到的现象就是"第一次按识别卡住"。放到后台线程后首枪也是快的。
+    返回是否真的启动了预热（已有现成引擎、没有压缩包时返回 False）。
+    """
+    global _PREWARM_STARTED
+    if _PREWARM_STARTED:
+        return False
+    _PREWARM_STARTED = True
+
+    target = data_dir() / "engine" / "Tesseract-OCR" / "tesseract.exe"
+    if target.is_file():
+        return False
+    archive = Path(getattr(sys, "_MEIPASS", app_dir())) / "tools" / "Tesseract-OCR.zip"
+    if not archive.is_file():
+        archive = app_dir() / "tools" / "Tesseract-OCR.zip"
+    if not archive.is_file():
+        return False
+
+    threading.Thread(
+        target=extract_bundled_tesseract, daemon=True, name="TessPrewarm"
+    ).start()
+    return True
 
 
 _FIND_CACHE: dict[str, tuple[float, Path | None]] = {}

@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import ctypes
+import json
+import os
+import platform
 import queue
+import re
+import sys
 import threading
 import time
 import tkinter as tk
@@ -17,10 +22,10 @@ from PIL import Image
 from . import clipboard
 from . import __version__ as APP_VERSION
 from .tabbar import SegmentedTabBar
-from .config import APP_TITLE, Config
+from .config import APP_TITLE, Config, data_dir
 from .extractor import STRICT_RE
 from .hotkey import GlobalHotkeys
-from .ocr_engine import engine_status, find_tesseract
+from .ocr_engine import engine_status, find_tesseract, prewarm_tesseract
 from .update import DEFAULT_REPO, check_latest
 from .worker import RecognitionWorker
 
@@ -53,6 +58,20 @@ ENGINE_LABELS = {
     "RapidOCR（高精度）": "rapidocr",
 }
 ENGINE_KEYS_TO_LABEL = {v: k for k, v in ENGINE_LABELS.items()}
+
+# 可自定义的全局热键候选
+HOTKEY_CHOICES = [f"F{i}" for i in range(1, 13)]
+
+
+def hotkey_label(cfg: Config) -> tuple[str, str]:
+    """读取配置里的两个热键，非法值回退成 F6 / F7。"""
+    toggle = str(cfg.get("hotkey_toggle_key") or "F6").upper()
+    area = str(cfg.get("hotkey_area_key") or "F7").upper()
+    if toggle not in HOTKEY_CHOICES:
+        toggle = "F6"
+    if area not in HOTKEY_CHOICES or area == toggle:
+        area = "F7" if toggle != "F7" else "F8"
+    return toggle, area
 
 if hasattr(ctypes, "windll"):
     _user32 = ctypes.windll.user32
@@ -92,6 +111,33 @@ def clamp_area(area) -> tuple[int, int, int, int]:
     w = max(1, min(w, vx + vw - x))
     h = max(1, min(h, vy + vh - y))
     return x, y, w, h
+
+
+_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$")
+DEFAULT_W, DEFAULT_H = 1180, 820
+
+
+def _restore_geometry(root, cfg) -> None:
+    """恢复上次关闭时的窗口位置与大小。
+
+    拔掉副屏、换分辨率之后，旧坐标可能整块跑到屏幕外，用户会以为程序没启动；
+    这里要求至少 200×80 落在虚拟桌面内，否则回退成居中。
+    """
+    vx, vy, vw, vh = virtual_screen()
+    saved = str(cfg.get("window_geometry") or "").strip()
+    match = _GEOMETRY_RE.match(saved)
+    if match:
+        w, h = int(match.group(1)), int(match.group(2))
+        x, y = int(match.group(3)), int(match.group(4))
+        if (
+            w >= 900 and h >= 620
+            and x + w - 200 >= vx and x + 200 <= vx + vw
+            and y + h - 80 >= vy and y + 80 <= vy + vh
+        ):
+            root.geometry(f"{w}x{h}{x:+d}{y:+d}")
+            return
+    w, h = DEFAULT_W, DEFAULT_H
+    root.geometry(f"{w}x{h}+{vx + max(0, (vw - w) // 2)}+{vy + max(0, (vh - h) // 2 - 20)}")
 
 
 class ScreenSelector:
@@ -195,39 +241,29 @@ class ScreenSelector:
             pass
 
 
-class SettingsWindow:
-    """设置面板：引擎、节奏、复制、停止、路径。"""
+class SettingsPanel(ctk.CTkFrame):
+    """设置面板：直接嵌在「更多设置」页签里，不再是弹窗。"""
 
-    def __init__(self, parent: tk.Misc, cfg: Config, on_save: Callable[[], None]):
+    def __init__(self, parent, cfg: Config, on_save: Callable[[], None]):
+        super().__init__(parent, fg_color=BG)
         self.cfg = cfg
         self.on_save = on_save
+        self.top = self  # 内部沿用 self.top.xxx 的写法
 
-        self.top = ctk.CTkToplevel(parent)
-        self.top.title("设置")
-        self.top.geometry("560x640")
-        self.top.configure(fg_color=BG)
-        self.top.resizable(False, False)
-        self.top.transient(parent)
-        try:
-            self.top.grab_set()
-        except Exception:
-            pass
-
-        pad = {"padx": 24, "pady": (8, 0)}
-
-        title = ctk.CTkLabel(self.top, text="偏好设置", font=ctk.CTkFont(FONT_UI, 20, "bold"), text_color=TEXT)
-        title.pack(anchor="w", padx=24, pady=(20, 4))
+        title = ctk.CTkLabel(self, text="更多设置", font=ctk.CTkFont(FONT_UI, 24, "bold"), text_color=TEXT)
+        title.pack(anchor="w", padx=24, pady=(4, 4))
         sub = ctk.CTkLabel(
-            self.top, text="所有设置只保存在本机，不会上传；修改后即时生效。",
+            self, text="所有设置只保存在本机，不会上传；修改后即时生效。",
             font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED,
         )
-        sub.pack(anchor="w", padx=24, pady=(0, 12))
+        sub.pack(anchor="w", padx=24, pady=(0, 10))
 
-        body = ctk.CTkScrollableFrame(self.top, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
-        # 引擎
-        row = self._row(body, "识别引擎")
+        # ── 分组：识别引擎
+        g1 = self._section(body, "识别引擎")
+        row = self._row(g1, "识别引擎")
         self.engine_var = tk.StringVar(value=ENGINE_KEYS_TO_LABEL.get(cfg.get("engine"), "系统 OCR（最快）"))
         ctk.CTkOptionMenu(
             row, values=list(ENGINE_LABELS.keys()), variable=self.engine_var,
@@ -236,48 +272,81 @@ class SettingsWindow:
             font=ctk.CTkFont(FONT_UI, 16),
         ).pack(side="right")
         hint = ctk.CTkLabel(
-            body, text="系统 OCR：进程内调用，约 0.015 秒/次，最快；Tesseract：约 0.25 秒/次，兼容性好；RapidOCR：最准但约 1 秒/次。",
+            g1, text="系统 OCR：进程内调用，约 0.015 秒/次，最快；Tesseract：约 0.25 秒/次，兼容性好；RapidOCR：最准但约 1 秒/次。",
             font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED, wraplength=470, justify="left",
         )
-        hint.pack(anchor="w", padx=24, pady=(2, 6))
+        hint.pack(anchor="w", pady=(2, 6))
 
         # 复核
         self.var_verify = tk.BooleanVar(value=bool(cfg.get("verify_enabled")))
-        self._switch(body, "命中后用 Tesseract 复核", "只在识别到候选码时多花 0.25 秒做一次严格校验，几乎不影响整体速度，但能大幅降低误识别", self.var_verify)
+        self._switch(g1, "命中后用 Tesseract 复核", "只在识别到候选码时多花 0.25 秒做一次严格校验，几乎不影响整体速度，但能大幅降低误识别", self.var_verify)
 
         # 间隔
-        self.interval_label, self.interval_slider = self._slider(body, "扫描间隔", 50, 1000, cfg.get("interval_ms"), "ms")
+        self.interval_label, self.interval_slider = self._slider(g1, "扫描间隔", 50, 1000, cfg.get("interval_ms"), "ms")
         # 放大（仅 Tesseract 生效；系统 OCR 按区域面积自动选倍数）
         self.scale_label, self.scale_slider = self._slider(
-            body, "图像放大倍数（仅 Tesseract 引擎）", 1, 5, cfg.get("scale"), "x"
+            g1, "图像放大倍数（仅 Tesseract 引擎）", 1, 5, cfg.get("scale"), "x"
         )
         ctk.CTkLabel(
-            body,
+            g1,
             text="系统 OCR 会按区域面积自动缩放，这一项对它不生效；只有 Tesseract 使用这里的倍数。",
             font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED, wraplength=470, justify="left",
-        ).pack(anchor="w", padx=36, pady=(2, 0))
+        ).pack(anchor="w", pady=(2, 0))
 
         # 开关组
         self.var_multi = tk.BooleanVar(value=bool(cfg.get("preprocess")))
-        self._switch(body, "多套预处理（反色 / 二值化）", "深色背景、彩色字体时更稳，略微增加耗时", self.var_multi)
+        self._switch(g1, "多套预处理（反色 / 二值化）", "深色背景、彩色字体时更稳，略微增加耗时", self.var_multi)
 
         self.var_fuzzy = tk.BooleanVar(value=bool(cfg.get("fuzzy_mode")))
-        self._switch(body, "模糊字符纠错", "自动把 0/O、1/I、5/S、8/B、4/G 互转修正", self.var_fuzzy)
+        self._switch(g1, "模糊字符纠错", "自动把 0/O、1/I、5/S、8/B、4/G 互转修正", self.var_fuzzy)
 
+        # ── 分组：快捷键
+        g2 = self._section(body, "快捷键")
+        self.var_hotkey = tk.BooleanVar(value=bool(cfg.get("hotkey_toggle")))
+        self._switch(g2, "启用全局热键", "在任何窗口都生效（游戏无边框全屏也有效）", self.var_hotkey)
+
+        hk_now = hotkey_label(cfg)
+        row_hk1 = self._row(g2, "开始 / 停止 热键")
+        self.hk_toggle_var = tk.StringVar(value=hk_now[0])
+        ctk.CTkOptionMenu(
+            row_hk1, values=HOTKEY_CHOICES, variable=self.hk_toggle_var,
+            width=110, height=32, fg_color=CARD_2, button_color=CARD_2,
+            button_hover_color=BORDER, dropdown_fg_color=CARD, text_color=TEXT,
+            font=ctk.CTkFont(FONT_UI, 16),
+        ).pack(side="right")
+
+        row_hk2 = self._row(g2, "框选区域 热键")
+        self.hk_area_var = tk.StringVar(value=hk_now[1])
+        ctk.CTkOptionMenu(
+            row_hk2, values=HOTKEY_CHOICES, variable=self.hk_area_var,
+            width=110, height=32, fg_color=CARD_2, button_color=CARD_2,
+            button_hover_color=BORDER, dropdown_fg_color=CARD, text_color=TEXT,
+            font=ctk.CTkFont(FONT_UI, 16),
+        ).pack(side="right")
+
+        ctk.CTkLabel(
+            g2,
+            text="默认 F6 / F7。若底栏提示“已被其他程序占用”，换一个 F1~F12 再保存即可，两个动作不能用同一个键。",
+            font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED, wraplength=470, justify="left",
+        ).pack(anchor="w", pady=(6, 0))
+        self.hk_warn = ctk.CTkLabel(
+            g2, text="", font=ctk.CTkFont(FONT_UI, 15, "bold"), text_color=DANGER,
+        )
+        self.hk_warn.pack(anchor="w", pady=(4, 0))
+
+        # ── 分组：使用行为
+        g3 = self._section(body, "使用行为")
         self.var_copy = tk.BooleanVar(value=bool(cfg.get("auto_copy")))
-        self._switch(body, "命中后自动复制", "识别到房间码后写入剪贴板", self.var_copy)
+        self._switch(g3, "命中后自动复制", "识别到房间码后写入剪贴板", self.var_copy)
 
         self.var_sound = tk.BooleanVar(value=bool(cfg.get("play_sound")))
-        self._switch(body, "命中提示音", "发出一声短提示音", self.var_sound)
-
-        self.var_hotkey = tk.BooleanVar(value=bool(cfg.get("hotkey_toggle")))
-        self._switch(body, "全局热键 F6 / F7", "F6 开始或停止，F7 框选区域（在任何窗口都生效）", self.var_hotkey)
+        self._switch(g3, "命中提示音", "发出一声短提示音", self.var_sound)
 
         self.var_update = tk.BooleanVar(value=bool(cfg.get("check_update")))
-        self._switch(body, "启动时检查新版本", "只向 GitHub 发一个只读请求，不收集任何信息；不需要可以关掉", self.var_update)
+        self._switch(g3, "启动时检查新版本", "只向 GitHub 发一个只读请求，不收集任何信息；不需要可以关掉", self.var_update)
 
         # 自动停止
-        row3 = self._row(body, "命中后自动停止")
+        row3 = self._row(g3, "命中后自动停止")
         self.stop_entry = ctk.CTkEntry(
             row3, width=90, height=32, fg_color=CARD_2, border_color=BORDER,
             font=ctk.CTkFont(FONT_MONO, 16),
@@ -287,7 +356,7 @@ class SettingsWindow:
         ctk.CTkLabel(row3, text="秒（0 表示不停止）", font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED).pack(side="right", padx=(0, 8))
 
         # 连续确认
-        row4 = self._row(body, "连续确认帧数")
+        row4 = self._row(g3, "连续确认帧数")
         self.confirm_entry = ctk.CTkEntry(
             row4, width=90, height=32, fg_color=CARD_2, border_color=BORDER,
             font=ctk.CTkFont(FONT_MONO, 16),
@@ -296,8 +365,9 @@ class SettingsWindow:
         self.confirm_entry.pack(side="right")
         ctk.CTkLabel(row4, text="帧（1 = 立即确认）", font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED).pack(side="right", padx=(0, 8))
 
-        # Tesseract 路径
-        row5 = self._row(body, "Tesseract 路径")
+        # ── 分组：高级
+        g4 = self._section(body, "高级")
+        row5 = self._row(g4, "Tesseract 路径")
         btn_browse = ctk.CTkButton(
             row5, text="浏览", width=64, height=32, fg_color=BTN_SOFT, hover_color=BTN_SOFT_HOVER,
             text_color=TEXT, border_width=1, border_color=BORDER,
@@ -311,23 +381,106 @@ class SettingsWindow:
         self.tess_entry.insert(0, cfg.get("tesseract_path") or "")
         self.tess_entry.pack(side="right", padx=(0, 8))
 
+        # ── 分组：排障
+        g5 = self._section(body, "排障")
+        ctk.CTkLabel(
+            g5, text="识别不准、热键没反应、启动失败时，把诊断信息贴到 Issue 里最快。",
+            font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED, wraplength=470, justify="left",
+        ).pack(anchor="w", pady=(2, 8))
+        diag = ctk.CTkFrame(g5, fg_color="transparent")
+        diag.pack(fill="x")
+        self.diag_btn = ctk.CTkButton(
+            diag, text="复制诊断信息", width=130, height=36, corner_radius=18,
+            fg_color=BTN_SOFT, hover_color=BTN_SOFT_HOVER, text_color=TEXT,
+            border_width=1, border_color=BORDER, font=ctk.CTkFont(FONT_UI, 15),
+            command=self._copy_diag,
+        )
+        self.diag_btn.pack(side="left")
+        ctk.CTkButton(
+            diag, text="打开日志文件夹", width=140, height=36, corner_radius=18,
+            fg_color=BTN_SOFT, hover_color=BTN_SOFT_HOVER, text_color=TEXT,
+            border_width=1, border_color=BORDER, font=ctk.CTkFont(FONT_UI, 15),
+            command=self._open_logs,
+        ).pack(side="left", padx=(10, 0))
+
         # 底部按钮
         footer = ctk.CTkFrame(self.top, fg_color="transparent")
-        footer.pack(fill="x", padx=24, pady=(0, 18))
-        ctk.CTkButton(
-            footer, text="保存设置", height=40, corner_radius=20, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+        footer.pack(fill="x", padx=24, pady=(6, 12))
+        self.save_btn = ctk.CTkButton(
+            footer, text="保存设置", height=42, width=150, corner_radius=21,
+            fg_color=ACCENT, hover_color=ACCENT_HOVER,
             text_color="#FFFFFF", font=ctk.CTkFont(FONT_UI, 17, "bold"), command=self._save,
-        ).pack(side="right")
-        ctk.CTkButton(
-            footer, text="取消", height=40, width=90, corner_radius=20, fg_color=BTN_SOFT,
-            hover_color=BTN_SOFT_HOVER, text_color=TEXT, border_width=1, border_color=BORDER,
-            font=ctk.CTkFont(FONT_UI, 17), command=self.top.destroy,
-        ).pack(side="right", padx=(0, 10))
+        )
+        self.save_btn.pack(side="right")
+
+    def _open_logs(self) -> None:
+        """打开日志/配置所在目录。"""
+        try:
+            os.startfile(str(data_dir()))
+        except Exception:
+            messagebox.showinfo("RoomLens", f"日志目录：{data_dir()}")
+
+    def _copy_diag(self) -> None:
+        """把版本、引擎、区域、日志尾部拼成一段文本放进剪贴板，用户直接贴给作者。"""
+        lines = [
+            f"{APP_TITLE} v{APP_VERSION} 诊断信息",
+            f"时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            f"系统：{platform.platform()}  {platform.machine()}",
+            f"Python：{sys.version.split()[0]}  frozen={getattr(sys, 'frozen', False)}",
+        ]
+        for key in ("winocr", "tesseract"):
+            try:
+                ok, desc = engine_status(key, self.cfg.get("tesseract_path") or "")
+                lines.append(f"引擎 {key}：{'就绪' if ok else '不可用'} | {desc}")
+            except Exception as e:
+                lines.append(f"引擎 {key}：检测失败 {e}")
+        try:
+            lines.append(f"Tesseract 路径：{find_tesseract(self.cfg.get('tesseract_path') or '')}")
+        except Exception:
+            pass
+        lines.append(f"监控区域：{self.cfg.area}")
+        lines.append(f"扫描间隔：{self.cfg.get('interval_ms')} ms")
+        lines.append(f"配置目录：{data_dir()}")
+        try:
+            cfg_tail = json.dumps(self.cfg.data, ensure_ascii=False)[:600]
+            lines.append(f"配置：{cfg_tail}")
+        except Exception:
+            pass
+        try:
+            log = data_dir() / "app.log"
+            if log.is_file():
+                tail = log.read_text(encoding="utf-8", errors="ignore").strip().splitlines()[-20:]
+                lines.append("日志尾部：")
+                lines.extend(tail)
+            else:
+                lines.append("日志：无 app.log")
+        except Exception as e:
+            lines.append(f"日志读取失败：{e}")
+
+        ok = clipboard.copy_text("\n".join(lines))
+        if ok:
+            self.diag_btn.configure(text="已复制到剪贴板")
+            self.top.after(1600, lambda: self.diag_btn.configure(text="复制诊断信息"))
+        else:
+            messagebox.showwarning("RoomLens", "复制失败，剪贴板可能被其他程序占用，请重试。")
+
+    def _section(self, parent, title: str):
+        """设置分组：灰色小标题 + 白色圆角卡片。"""
+        wrap = ctk.CTkFrame(parent, fg_color="transparent")
+        wrap.pack(fill="x", padx=10, pady=(12, 0))
+        ctk.CTkLabel(
+            wrap, text=title, font=ctk.CTkFont(FONT_UI, 15, "bold"), text_color=MUTED,
+        ).pack(anchor="w", padx=6, pady=(0, 6))
+        card = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
+        card.pack(fill="x")
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(fill="x", padx=18, pady=(12, 14))
+        return inner
 
     # ---- 小组件 ----
     def _row(self, parent, label: str):
         frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.pack(fill="x", padx=12, pady=(10, 0))
+        frame.pack(fill="x", pady=(10, 0))
         ctk.CTkLabel(frame, text=label, font=ctk.CTkFont(FONT_UI, 17), text_color=TEXT).pack(side="left")
         return frame
 
@@ -389,6 +542,22 @@ class SettingsWindow:
         cfg.set("auto_copy", bool(self.var_copy.get()))
         cfg.set("play_sound", bool(self.var_sound.get()))
         cfg.set("hotkey_toggle", bool(self.var_hotkey.get()))
+        toggle_key = str(self.hk_toggle_var.get()).upper()
+        area_key = str(self.hk_area_var.get()).upper()
+        if toggle_key not in HOTKEY_CHOICES or area_key not in HOTKEY_CHOICES:
+            toggle_key, area_key = "F6", "F7"
+        if toggle_key == area_key:
+            try:
+                self.hk_warn.configure(text="开始/停止 和 框选区域 不能用同一个键，请换一个再保存。")
+            except Exception:
+                pass
+            return
+        cfg.set("hotkey_toggle_key", toggle_key)
+        cfg.set("hotkey_area_key", area_key)
+        try:
+            self.hk_warn.configure(text="")
+        except Exception:
+            pass
         cfg.set("check_update", bool(self.var_update.get()))
         try:
             cfg.set("auto_stop_after", max(0, int(self.stop_entry.get() or 0)))
@@ -400,9 +569,14 @@ class SettingsWindow:
             cfg.set("confirm_frames", 1)
         cfg.set("tesseract_path", self.tess_entry.get().strip())
         cfg.save()
-        self.top.destroy()
         try:
             self.on_save()
+        except Exception:
+            pass
+        # 面板不消失，只在按钮上给个反馈
+        try:
+            self.save_btn.configure(text="已保存 ✓")
+            self.after(1400, lambda: self.save_btn.configure(text="保存设置"))
         except Exception:
             pass
 
@@ -414,15 +588,14 @@ class MainWindow:
 
         self.root = ctk.CTk()
         self.root.title(APP_TITLE)
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        w, h = 1180, 820
-        self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 20)}")
         self.root.minsize(1100, 760)
+        _restore_geometry(self.root, self.cfg)
         self.root.configure(fg_color=BG)
 
         self.worker: RecognitionWorker | None = None
         self.running = False
         self.hotkeys = GlobalHotkeys()
+        self.hk_toggle, self.hk_area = hotkey_label(self.cfg)
 
         self.code_queue: queue.Queue[str] = queue.Queue()
         self.status_queue: queue.Queue[tuple[str, str]] = queue.Queue()
@@ -438,6 +611,11 @@ class MainWindow:
         self.root.after(200, self._refresh_preview_once)
         self._pump()
         self._check_update_async()
+        # 后台把自带的 Tesseract 解压好，别让第一次命中承担 1~3 秒的解压
+        try:
+            prewarm_tesseract()
+        except Exception:
+            pass
 
         self._need_disclaimer = (
             False if skip_disclaimer
@@ -483,8 +661,10 @@ class MainWindow:
         )
         self.update_hint.bind("<Button-1>", self._open_update_page)
 
-        # 页签栏：识别 / 关于（iOS 分段控件，滑块动画）
-        self.tabbar = SegmentedTabBar(self.root, ["识别", "关于"], command=self._switch_page)
+        # 页签栏：识别 / 关于 / 更多设置（iOS 分段控件，滑块动画）
+        self.tabbar = SegmentedTabBar(
+            self.root, ["识别", "关于", "更多设置"], seg_width=172, command=self._switch_page
+        )
         self.tabbar.grid(row=1, column=0, sticky="w", padx=32, pady=(0, 12))
 
         self.pages = ctk.CTkFrame(self.root, fg_color="transparent")
@@ -497,8 +677,13 @@ class MainWindow:
         self.page_about = ctk.CTkFrame(self.pages, fg_color="transparent")
         self.page_about.grid(row=0, column=0, sticky="nsew")
         self.page_about.grid_remove()
+        self.page_settings = ctk.CTkFrame(self.pages, fg_color="transparent")
+        self.page_settings.grid(row=0, column=0, sticky="nsew")
+        self.page_settings.grid_remove()
 
         self._build_about_tab(self.page_about)
+        self.settings_panel = SettingsPanel(self.page_settings, self.cfg, self._on_settings_saved)
+        self.settings_panel.pack(fill="both", expand=True)
 
         # 主体（放在「识别」页）
         body = ctk.CTkFrame(self.page_main, fg_color="transparent")
@@ -621,20 +806,24 @@ class MainWindow:
 
         # 底栏
         footer = ctk.CTkFrame(self.root, fg_color="transparent")
+        self.footer = footer
         footer.grid(row=3, column=0, sticky="ew", padx=32, pady=(0, 22))
         footer.grid_columnconfigure(0, weight=1)
 
         self.main_btn = ctk.CTkButton(
-            footer, text="开始识别  F6", height=46, width=206, corner_radius=23,
+            footer, text=f"开始识别  {self.hk_toggle}", height=46, width=206, corner_radius=23,
             fg_color=ACCENT, hover_color=ACCENT_HOVER, font=ctk.CTkFont(FONT_UI, 17, "bold"),
             text_color="#FFFFFF", command=self.toggle_running,
         )
         self.main_btn.grid(row=0, column=0, sticky="w")
 
         self.footer_hint = ctk.CTkLabel(
-            footer, text="F6  开始 / 停止      F7  框选区域", font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
+            footer, text=self._hotkey_hint_text(), font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
         )
         self.footer_hint.grid(row=0, column=1, sticky="e")
+
+    def _hotkey_hint_text(self) -> str:
+        return f"{self.hk_toggle}  开始 / 停止      {self.hk_area}  框选区域"
 
     def _build_about_tab(self, parent) -> None:
         """「关于」页：版本、开源信息与免责声明全文。"""
@@ -689,13 +878,21 @@ class MainWindow:
         box.configure(state="disabled")
 
     def _switch_page(self, index: int) -> None:
-        """分段页签切换页面。"""
-        if index == 1:
-            self.page_main.grid_remove()
-            self.page_about.grid()
-        else:
-            self.page_about.grid_remove()
-            self.page_main.grid()
+        """分段页签切换页面：识别 / 关于 / 更多设置。"""
+        pages = (self.page_main, self.page_about, self.page_settings)
+        for i, page in enumerate(pages):
+            if i == index:
+                page.grid()
+            else:
+                page.grid_remove()
+        # 底栏的开始按钮和热键提示只属于「识别」页
+        try:
+            if index == 0:
+                self.footer.grid()
+            else:
+                self.footer.grid_remove()
+        except Exception:
+            pass
 
     def _open_repo(self) -> None:
         try:
@@ -723,23 +920,30 @@ class MainWindow:
 
     # ------------------------------------------------------------------ 事件
     def _bind_events(self) -> None:
-        self.root.bind("<F6>", lambda e: self.toggle_running())
-        self.root.bind("<F7>", lambda e: self.select_area())
+        self.root.bind(f"<{self.hk_toggle}>", lambda e: self.toggle_running())
+        self.root.bind(f"<{self.hk_area}>", lambda e: self.select_area())
         if self.cfg.get("hotkey_toggle"):
             self._bind_hotkeys()
 
     def _bind_hotkeys(self) -> None:
         """注册全局热键；被别的程序占用时在底栏明确提示，而不是静默失效。"""
         try:
-            failed = self.hotkeys.start({"F6": "toggle", "F7": "area"}, callback=self._on_hotkey)
+            failed = self.hotkeys.start(
+                {self.hk_toggle: "toggle", self.hk_area: "area"}, callback=self._on_hotkey
+            )
         except Exception:
             return
         if failed:
             try:
                 self.footer_hint.configure(
-                    text=f"{' / '.join(failed)} 已被其他程序占用，请用界面按钮操作",
+                    text=f"{' / '.join(failed)} 已被其他程序占用，可在设置里换一个键",
                     text_color=WARN,
                 )
+            except Exception:
+                pass
+        else:
+            try:
+                self.footer_hint.configure(text=self._hotkey_hint_text(), text_color=MUTED)
             except Exception:
                 pass
 
@@ -1018,7 +1222,7 @@ class MainWindow:
 
         self.cfg.save()
         self.running = True
-        self.main_btn.configure(text="停止识别  F6", fg_color=DANGER, hover_color="#B91C1C")
+        self.main_btn.configure(text=f"停止识别  {self.hk_toggle}", fg_color=DANGER, hover_color="#B91C1C")
         self.status_pill.configure(text="●  识别中", text_color=WARN)
         self.result_hint.configure(text="正在扫描监控区域…", text_color=MUTED)
         self._start_worker()
@@ -1087,7 +1291,7 @@ class MainWindow:
         if self.worker:
             self.worker.stop()
             self.worker = None
-        self.main_btn.configure(text="开始识别  F6", fg_color=ACCENT, hover_color=ACCENT_HOVER)
+        self.main_btn.configure(text=f"开始识别  {self.hk_toggle}", fg_color=ACCENT, hover_color=ACCENT_HOVER)
         self.status_pill.configure(text="●  就绪", text_color=OK)
         if not silent:
             self.result_hint.configure(text="已停止识别", text_color=MUTED)
@@ -1117,12 +1321,35 @@ class MainWindow:
         self.engine_pill.configure(text=("系统 OCR" if name == "winocr" else ("Tesseract" if name == "tesseract" else "RapidOCR")))
 
     def open_settings(self) -> None:
-        SettingsWindow(self.root, self.cfg, self._on_settings_saved)
+        """「更多设置」按钮：直接切到设置页签，不再弹窗。"""
+        try:
+            self.tabbar.select(2)
+        except Exception:
+            self._switch_page(2)
 
     def _on_settings_saved(self) -> None:
         self._refresh_engine_hint()
         self.interval_slider.set(int(self.cfg.get("interval_ms")))
         self.interval_show.configure(text=f"{self.cfg.get('interval_ms')} ms")
+
+        # 热键可能被改过：先解绑旧键，再按新配置重新绑定
+        old_toggle, old_area = self.hk_toggle, self.hk_area
+        self.hk_toggle, self.hk_area = hotkey_label(self.cfg)
+        for key in {old_toggle, old_area} - {self.hk_toggle, self.hk_area}:
+            try:
+                self.root.unbind(f"<{key}>")
+            except Exception:
+                pass
+        try:
+            self.root.bind(f"<{self.hk_toggle}>", lambda e: self.toggle_running())
+            self.root.bind(f"<{self.hk_area}>", lambda e: self.select_area())
+            self.main_btn.configure(
+                text=f"{'停止' if self.running else '开始'}识别  {self.hk_toggle}"
+            )
+            self.footer_hint.configure(text=self._hotkey_hint_text(), text_color=MUTED)
+        except Exception:
+            pass
+
         self._bind_hotkey_only()
         if self.running:
             self._restart_worker()
@@ -1139,6 +1366,13 @@ class MainWindow:
 
     # ------------------------------------------------------------------ 关闭
     def _on_close(self) -> None:
+        try:
+            # 最小化时 winfo_geometry 会是 1x1，别把它存进配置
+            geo = self.root.winfo_geometry()
+            if _GEOMETRY_RE.match(geo or "") and self.root.winfo_width() >= 900:
+                self.cfg.set("window_geometry", geo, save=False)
+        except Exception:
+            pass
         try:
             self.cfg.save()
         except Exception:
