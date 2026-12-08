@@ -24,20 +24,31 @@ class GlobalHotkeys:
         self._registered: list[int] = []
         self._callback = None
         self._map: dict[int, str] = {}
+        self._ready = threading.Event()
+        self._failed: list[str] = []
         self._user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
 
-    def start(self, mapping: dict[str, str], callback) -> bool:
-        """mapping: {热键名: 动作名}，例如 {'F6': 'toggle', 'F7': 'area'}。"""
+    def start(self, mapping: dict[str, str], callback) -> list[str]:
+        """mapping: {热键名: 动作名}，例如 {'F6': 'toggle', 'F7': 'area'}。
+
+        返回注册失败的热键名列表（通常是被其他程序占用）。注册在监听线程
+        里完成，这里最多等 0.6 秒拿结果，供界面给出明确提示。
+        """
         if self._user32 is None:
-            return False
+            return list(mapping.keys())
         self.stop()
         self._callback = callback
         self._map = {}
+        self._failed = []
+        self._ready.clear()
         self._stop.clear()
 
-        self._thread = threading.Thread(target=self._loop, args=(dict(mapping),), daemon=True, name="HotkeyThread")
+        self._thread = threading.Thread(
+            target=self._loop, args=(dict(mapping),), daemon=True, name="HotkeyThread"
+        )
         self._thread.start()
-        return True
+        self._ready.wait(0.6)
+        return list(self._failed)
 
     def _loop(self, mapping: dict[str, str]) -> None:
         user32 = self._user32
@@ -50,7 +61,11 @@ class GlobalHotkeys:
                 if user32.RegisterHotKey(None, idx, MOD_NOREPEAT, vk):
                     hk_ids.append(idx)
                     self._map[idx] = action
+                else:
+                    # 被其他程序（常见是游戏本体）占用，交给界面提示
+                    self._failed.append(key)
             self._registered = hk_ids
+            self._ready.set()
 
             msg = wintypes.MSG()
             while not self._stop.is_set():
@@ -65,6 +80,7 @@ class GlobalHotkeys:
                         except Exception:
                             pass
         finally:
+            self._ready.set()
             for hk in hk_ids:
                 try:
                     user32.UnregisterHotKey(None, hk)
@@ -76,7 +92,9 @@ class GlobalHotkeys:
         if self._thread and self._thread.is_alive():
             try:
                 # 唤醒 GetMessage
-                self._user32.PostThreadMessageW(self._thread.native_id, 0x0012, 0, 0)
+                tid = self._thread.native_id
+                if tid:
+                    self._user32.PostThreadMessageW(tid, 0x0012, 0, 0)
             except Exception:
                 pass
             self._thread.join(timeout=1.0)

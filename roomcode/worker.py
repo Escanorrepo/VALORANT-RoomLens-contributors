@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from typing import Callable
+
+from PIL import Image
 
 from .capture import ScreenCapture
 from .extractor import extract_candidates
 from .ocr_engine import get_engine
 
-FALLBACK_SCALES = ((2, True), (4, False))
 DEEP_FALLBACK_EVERY = 12  # 连续这么多轮没候选，才用 Tesseract 兜底一次
 
 
@@ -62,13 +64,17 @@ class RecognitionWorker(threading.Thread):
 
         self._stop_event = threading.Event()
         self._paused = threading.Event()
-        self._accepted: set[str] = set()
-        self._verified: set[str] = set()
+        # 用有序字典当 LRU：长时间挂机时不会无限累积（之前是裸 set）
+        self._accepted: OrderedDict[str, bool] = OrderedDict()
+        self._verified: OrderedDict[str, bool] = OrderedDict()
         self._miss_streak = 0
         self._last_code = ""
         self._streak = 0
         self._scan_count = 0
         self._stop_deadline: float | None = None
+        self._last_frame_sig: bytes | None = None
+        self._last_candidates: list[str] = []
+        self._votes: list[list[str]] = []
         self.last_loop_ms = 0.0
 
     # ---- 外部控制 ----
@@ -84,6 +90,52 @@ class RecognitionWorker(threading.Thread):
     @property
     def stopped(self) -> bool:
         return self._stop_event.is_set()
+
+    # ---- 内部工具 ----
+    _MEMORY_LIMIT = 200
+
+    def _remember(self, store: OrderedDict, code: str) -> None:
+        """记住已处理过的码，并按 LRU 限制总量，避免长时间运行无限增长。"""
+        store[code] = True
+        store.move_to_end(code)
+        while len(store) > self._MEMORY_LIMIT:
+            store.popitem(last=False)
+
+    def _frame_sig(self, img) -> bytes | None:
+        """画面指纹：把截图缩到 64×32 取原始字节。
+
+        画面完全静止时（挂机、过场动画、菜单），每轮重跑 OCR 纯属浪费；
+        比对指纹相同就直接复用上一轮候选，CPU 占用可降到接近 0。
+        """
+        try:
+            return img.resize((64, 32), Image.Resampling.BILINEAR).tobytes()
+        except Exception:
+            return None
+
+    _VOTE_WINDOW = 5
+
+    def _vote_candidates(self, candidates: list[str]) -> str | None:
+        """最近若干帧的候选做多数投票（借鉴车牌识别里的 track-level voting）。
+
+        单帧 OCR 偶尔会读错一位（ABC123 → ABC128）：只按"连续相同"判断时，
+        读错一帧就把 streak 清零；而把最近 5 帧放在一起投票，正确码通常
+        占多数，既更稳也不会拖慢确认。最终仍由 Tesseract 复核兜底。
+        """
+        self._votes.append(list(candidates[:3]))
+        while len(self._votes) > self._VOTE_WINDOW:
+            self._votes.pop(0)
+        if not candidates:
+            return None
+        counts: dict[str, int] = {}
+        for frame in self._votes:
+            for code in frame:
+                counts[code] = counts.get(code, 0) + 1
+        if not counts:
+            return None
+        best, votes = max(counts.items(), key=lambda kv: (kv[1], kv[0]))
+        if votes >= self.confirm_needed and len(self._votes) >= self.confirm_needed:
+            return best
+        return None
 
     # ---- 引擎 ----
     def _build_engines(self):
@@ -147,9 +199,19 @@ class RecognitionWorker(threading.Thread):
                 return
 
             self._emit_status("识别已启动", "ok")
+
+            # 预热：系统 OCR 首次调用要加载语言模型（约 50ms 冷启动），
+            # 先在 worker 线程跑一张空图，别让第一次真实命中承担这笔开销。
+            if getattr(fast, "name", "") == "winocr":
+                try:
+                    fast.recognize(Image.new("RGB", (16, 16), "white"))
+                except Exception:
+                    pass
             while not self._stop_event.is_set():
                 if self._paused.is_set():
-                    time.sleep(0.05)
+                    # 暂停时用 wait 而不是 sleep 空转：几乎不占 CPU，
+                    # 且 stop() 能立刻打断等待
+                    self._stop_event.wait(0.1)
                     continue
                 if self._stop_deadline is not None and time.time() >= self._stop_deadline:
                     self._emit_status("已触发自动停止，识别结束", "ok")
@@ -163,16 +225,24 @@ class RecognitionWorker(threading.Thread):
                     time.sleep(0.5)
                     continue
 
-                if self.on_preview:
-                    try:
-                        self.on_preview(img)
-                    except Exception:
-                        pass
+                # 静帧跳过：画面和上一轮完全一样就不重跑 OCR，直接复用候选
+                sig = self._frame_sig(img)
+                static_frame = sig is not None and sig == self._last_frame_sig
+                if static_frame:
+                    candidates = list(self._last_candidates)
+                else:
+                    self._last_frame_sig = sig
+                    if self.on_preview:
+                        try:
+                            self.on_preview(img)
+                        except Exception:
+                            pass
+                    candidates = self._recognize_fast(fast, img)
+                    self._last_candidates = list(candidates)
 
-                candidates = self._recognize_fast(fast, img)
-
-                # 深度兜底：连续多轮读不出，用 Tesseract 慢速高精度引擎补一次
-                if not candidates and verifier is not None:
+                # 深度兜底：连续多轮读不出，用 Tesseract 慢速高精度引擎补一次。
+                # 画面没变化时不做兜底：同一张图重跑结果一样，纯粹白花 250ms。
+                if not candidates and verifier is not None and not static_frame:
                     self._miss_streak += 1
                     if self._miss_streak >= DEEP_FALLBACK_EVERY:
                         self._miss_streak = 0
@@ -183,7 +253,7 @@ class RecognitionWorker(threading.Thread):
                         if vtext:
                             candidates = extract_candidates(vtext, fuzzy=self.fuzzy, limit=4)
                             if candidates:
-                                self._verified.add(candidates[0])
+                                self._remember(self._verified, candidates[0])
                                 self._emit_status("Tesseract 兜底命中", "info")
                 else:
                     self._miss_streak = 0
@@ -196,25 +266,28 @@ class RecognitionWorker(threading.Thread):
                         self._last_code = code
                         self._streak = 1
 
-                    if self._streak >= self.confirm_needed and code not in self._accepted:
-                        self._accepted.add(code)
+                    # 优先用"连续 N 帧"；不够时再看最近 5 帧的多数投票，
+                    # 抖动的单帧不会再把进度清零
+                    confirmed = code if self._streak >= self.confirm_needed else self._vote_candidates(candidates)
+                    if confirmed and confirmed not in self._accepted:
+                        self._remember(self._accepted, confirmed)
                         self._scan_count += 1
                         # 1) 先输出，用户立刻可用
                         if self.on_code:
                             try:
-                                self.on_code(code)
+                                self.on_code(confirmed)
                             except Exception:
                                 pass
                         # 2) 再复核，冲突则修正（放独立线程，不阻塞下一轮扫描）
-                        if verifier is not None and code not in self._verified:
-                            self._verified.add(code)
+                        if verifier is not None and confirmed not in self._verified:
+                            self._remember(self._verified, confirmed)
                             try:
                                 snap = img.copy()
                             except Exception:
                                 snap = img
                             threading.Thread(
                                 target=self._verify_job,
-                                args=(verifier, snap, code),
+                                args=(verifier, snap, confirmed),
                                 daemon=True,
                                 name="VerifyJob",
                             ).start()
@@ -223,6 +296,7 @@ class RecognitionWorker(threading.Thread):
                 else:
                     self._last_code = ""
                     self._streak = 0
+                    self._vote_candidates([])
 
                 self.last_loop_ms = (time.time() - loop_start) * 1000
                 if self.on_scan:
@@ -259,7 +333,7 @@ class RecognitionWorker(threading.Thread):
         if diff > 2:
             self._emit_status(f"复核结果存疑：主 {code} / 复核 {new}", "warn")
             return
-        self._accepted.add(new)
+        self._remember(self._accepted, new)
         self._emit_status(f"复核修正：{code} → {new}", "info")
         if self.on_correction:
             try:

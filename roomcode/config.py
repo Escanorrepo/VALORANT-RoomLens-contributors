@@ -61,7 +61,12 @@ def temp_dir() -> Path:
             return candidate
         except Exception:
             continue
-    return Path(".")
+    # 全部失败也不能回退到当前工作目录：打包后从只读盘/受限目录启动时，
+    # 往 exe 同级写文件会直接抛异常。退回用户数据目录最稳。
+    try:
+        return data_dir()
+    except Exception:
+        return Path(".")
 
 
 class Config:
@@ -82,9 +87,12 @@ class Config:
             pass
 
     def save(self) -> None:
+        """先写临时文件再原子替换，避免断电/崩溃时把配置写成半截 JSON。"""
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp = self.path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, self.path)
         except Exception:
             pass
 

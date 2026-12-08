@@ -74,6 +74,24 @@ def virtual_screen() -> tuple[int, int, int, int]:
         return 0, 0, 1920, 1080
 
 
+def clamp_area(area) -> tuple[int, int, int, int]:
+    """把监控区域夹回虚拟桌面范围。
+
+    换分辨率、拔掉副屏、远程桌面重连之后，旧的 area 会整体越界，
+    mss 每轮截图都抛异常，界面只会一直刷"截图失败"。
+    """
+    try:
+        x, y, w, h = [int(v) for v in area]
+    except Exception:
+        return 0, 0, 320, 120
+    vx, vy, vw, vh = virtual_screen()
+    x = max(vx, min(x, vx + vw - 1))
+    y = max(vy, min(y, vy + vh - 1))
+    w = max(1, min(w, vx + vw - x))
+    h = max(1, min(h, vy + vh - y))
+    return x, y, w, h
+
+
 class ScreenSelector:
     """全屏半透明覆盖层，鼠标拖拽框选监控区域，ESC 取消。"""
 
@@ -227,8 +245,15 @@ class SettingsWindow:
 
         # 间隔
         self.interval_label, self.interval_slider = self._slider(body, "扫描间隔", 50, 1000, cfg.get("interval_ms"), "ms")
-        # 放大
-        self.scale_label, self.scale_slider = self._slider(body, "图像放大倍数", 1, 5, cfg.get("scale"), "x")
+        # 放大（仅 Tesseract 生效；系统 OCR 按区域面积自动选倍数）
+        self.scale_label, self.scale_slider = self._slider(
+            body, "图像放大倍数（仅 Tesseract 引擎）", 1, 5, cfg.get("scale"), "x"
+        )
+        ctk.CTkLabel(
+            body,
+            text="系统 OCR 会按区域面积自动缩放，这一项对它不生效；只有 Tesseract 使用这里的倍数。",
+            font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED, wraplength=470, justify="left",
+        ).pack(anchor="w", padx=36, pady=(2, 0))
 
         # 开关组
         self.var_multi = tk.BooleanVar(value=bool(cfg.get("preprocess")))
@@ -400,9 +425,10 @@ class MainWindow:
         self.code_queue: queue.Queue[str] = queue.Queue()
         self.status_queue: queue.Queue[tuple[str, str]] = queue.Queue()
         self.correction_queue: queue.Queue[tuple[str, str]] = queue.Queue()
-        self._preview_lock = None
         self._preview_latest: Image.Image | None = None
+        self._last_preview_ts = 0.0
         self._scan_cache = (0, 0.0)
+        self._scan_text = ""
 
         self._build_ui()
         self._bind_events()
@@ -608,10 +634,23 @@ class MainWindow:
     def _bind_events(self) -> None:
         self.root.bind("<F6>", lambda e: self.toggle_running())
         self.root.bind("<F7>", lambda e: self.select_area())
+        if self.cfg.get("hotkey_toggle"):
+            self._bind_hotkeys()
+
+    def _bind_hotkeys(self) -> None:
+        """注册全局热键；被别的程序占用时在底栏明确提示，而不是静默失效。"""
         try:
-            self.hotkeys.start({"F6": "toggle", "F7": "area"}, callback=self._on_hotkey) if self.cfg.get("hotkey_toggle") else None
+            failed = self.hotkeys.start({"F6": "toggle", "F7": "area"}, callback=self._on_hotkey)
         except Exception:
-            pass
+            return
+        if failed:
+            try:
+                self.footer_hint.configure(
+                    text=f"{' / '.join(failed)} 已被其他程序占用，请用界面按钮操作",
+                    text_color=WARN,
+                )
+            except Exception:
+                pass
 
     def _on_hotkey(self, action: str) -> None:
         if action == "toggle":
@@ -648,20 +687,28 @@ class MainWindow:
         except queue.Empty:
             pass
 
-        # 预览刷新（只取最新一帧，避免积压）
-        try:
-            if self._preview_latest is not None:
-                self._update_preview(self._preview_latest)
-                self._preview_latest = None
-        except Exception:
-            pass
+        # 预览刷新：只取最新一帧，并限速 5fps。每 80ms 重建一次 CTkImage
+        # 既浪费 CPU，也让 Tk 事件队列变长。
+        now = time.time()
+        if self._preview_latest is not None and now - self._last_preview_ts >= 0.2:
+            frame = self._preview_latest
+            self._preview_latest = None
+            self._last_preview_ts = now
+            try:
+                self._update_preview(frame)
+            except Exception:
+                pass
 
         # 扫描计数
         count, cost = self._scan_cache
-        if self.running and count >= 0:
-            self.scan_label.configure(text=f"扫描 {count} 次 · 单轮 {int(cost)} ms")
+        if self.running:
+            text = f"扫描 {count} 次 · 单轮 {int(cost)} ms"
+            if text != self._scan_text:
+                self._scan_text = text
+                self.scan_label.configure(text=text)
 
-        self.root.after(80, self._pump)
+        # 运行中 80ms 刷新一次；空闲时降到 250ms，减少无谓的唤醒
+        self.root.after(80 if self.running else 250, self._pump)
 
     # ------------------------------------------------------------------ 更新
     def _check_update_async(self) -> None:
@@ -773,15 +820,14 @@ class MainWindow:
             font=ctk.CTkFont(FONT_UI, 12), command=lambda c=code: self._copy_code(c),
         ).pack(side="right", padx=10)
 
-        # 限制历史条数
-        limit = int(self.cfg.get("history_limit") or 50)
-        children = self.history_frame.winfo_children()
-        while len([c for c in children if isinstance(c, ctk.CTkFrame) and c is not self.history_empty]) > limit:
-            for c in children:
-                if isinstance(c, ctk.CTkFrame) and c is not self.history_empty:
-                    c.destroy()
-                    break
-            children = self.history_frame.winfo_children()
+        # 限制历史条数：一次收集、从最旧的开始批量删，避免循环里反复重取子控件
+        limit = max(1, int(self.cfg.get("history_limit") or 50))
+        rows = [c for c in self.history_frame.winfo_children() if c is not self.history_empty]
+        for c in rows[: max(0, len(rows) - limit)]:
+            try:
+                c.destroy()
+            except Exception:
+                pass
 
     def clear_history(self) -> None:
         for c in self.history_frame.winfo_children():
@@ -821,7 +867,9 @@ class MainWindow:
     def select_area(self) -> None:
         try:
             self.root.withdraw()
-            self.root.after(180, lambda: self._show_selector())
+            # 先强制一次重绘再弹选框，比写死 180ms 延时更稳，也不用干等
+            self.root.update_idletasks()
+            self.root.after(60, self._show_selector)
         except Exception:
             pass
 
@@ -867,6 +915,16 @@ class MainWindow:
             self.open_settings()
             return
 
+        # 启动前把区域夹回屏幕内（改过分辨率 / 拔过副屏时很有用）
+        fixed = clamp_area(self.cfg.area)
+        if tuple(fixed) != tuple(self.cfg.area):
+            self.cfg.set("area", list(fixed))
+            try:
+                self.area_label.configure(text=self._area_text())
+            except Exception:
+                pass
+            self._handle_status("监控区域超出屏幕，已自动修正", "warn")
+
         self.cfg.save()
         self.running = True
         self.main_btn.configure(text="停止识别  F6", fg_color=DANGER, hover_color="#B91C1C")
@@ -911,7 +969,8 @@ class MainWindow:
             w, h = img.size
             scale = min(300 / max(1, w), 82 / max(1, h), 4)
             nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
-            resized = img.resize((nw, nh), Image.LANCZOS)
+            # 预览只有 300×82，用 BILINEAR 足够；LANCZOS 在这类小图上纯浪费 CPU
+            resized = img if img.size == (nw, nh) else img.resize((nw, nh), Image.Resampling.BILINEAR)
             ctk_img = ctk.CTkImage(light_image=resized, dark_image=resized, size=(nw, nh))
             self.preview_label.configure(image=ctk_img, text="")
             self._preview_ref = ctk_img
@@ -979,13 +1038,13 @@ class MainWindow:
         self._handle_status("设置已保存", "ok")
 
     def _bind_hotkey_only(self) -> None:
-        try:
-            if self.cfg.get("hotkey_toggle"):
-                self.hotkeys.start({"F6": "toggle", "F7": "area"}, callback=self._on_hotkey)
-            else:
+        if self.cfg.get("hotkey_toggle"):
+            self._bind_hotkeys()
+        else:
+            try:
                 self.hotkeys.stop()
-        except Exception:
-            pass
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ 关闭
     def _on_close(self) -> None:

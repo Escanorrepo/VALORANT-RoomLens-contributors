@@ -58,17 +58,15 @@ $pyArgs = @(
     "--exclude-module", "matplotlib",
     "--exclude-module", "scipy"
 )
+if (Test-Path "version_info.txt") {
+    # 让 exe 右键属性里能看到版本号/产品名，而不是一片空白
+    $pyArgs += @("--version-file", "version_info.txt")
+}
 if (Test-Path "tools\Tesseract-OCR.zip") {
-    if (-not (Test-Path "tools\Tesseract-OCR\tesseract.exe")) {
-        Write-Host "[3/4] Expanding tools\Tesseract-OCR.zip (first build only, ~5 s)..."
-        Expand-Archive -Path "tools\Tesseract-OCR.zip" -DestinationPath "tools" -Force
-    }
-    if (Test-Path "tools\Tesseract-OCR\tesseract.exe") {
-        Write-Host "      Bundling Tesseract into _internal (portable release)"
-        $pyArgs += @("--add-data", "tools\Tesseract-OCR;tools\Tesseract-OCR")
-    } else {
-        Write-Host "      Expansion failed, skipping the bundled engine"
-    }
+    # 只打包压缩包（31 MB），首次运行时解压到 %APPDATA%\RoomCodeReader\engine。
+    # 之前是把解压后的 72 MB 目录塞进 _internal，安装包白白大了 40 MB。
+    Write-Host "[3/4] Bundling tools\Tesseract-OCR.zip (expands on first run)"
+    $pyArgs += @("--add-data", "tools\Tesseract-OCR.zip;tools")
 } elseif (Test-Path "tools\Tesseract-OCR\tesseract.exe") {
     Write-Host "[3/4] Using local Tesseract folder..."
     $pyArgs += @("--add-data", "tools\Tesseract-OCR;tools\Tesseract-OCR")

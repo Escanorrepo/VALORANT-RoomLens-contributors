@@ -75,7 +75,7 @@ python app.py
 .\build.ps1
 ```
 
-产物在 `dist\RoomLens\`。
+产物在 `dist\RoomLens\`，约 70 MB（其中 31 MB 是随包附带的 `Tesseract-OCR.zip`，首次运行时才解压到用户目录）。打包脚本只把压缩包塞进去，不再内嵌解压后的引擎。
 
 ## 使用
 

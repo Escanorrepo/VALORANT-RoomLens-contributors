@@ -1,16 +1,16 @@
 # 运行依赖（Windows 10 1809+ / Windows 11）
 customtkinter>=5.2,<7
-mss>=9.0
-Pillow>=10.0
+mss>=9.0,<11
+Pillow>=10.0,<13
 
 # Windows 系统 OCR（进程内调用，最快）
-winrt-runtime>=2.0
-winrt-Windows.Media.Ocr>=2.0
-winrt-Windows.Graphics.Imaging>=2.0
-winrt-Windows.Storage.Streams>=2.0
-winrt-Windows.Globalization>=2.0
-winrt-Windows.Foundation>=2.0
+winrt-runtime>=2.0,<3.0
+winrt-Windows.Media.Ocr>=2.0,<3.0
+winrt-Windows.Graphics.Imaging>=2.0,<3.0
+winrt-Windows.Storage.Streams>=2.0,<3.0
+winrt-Windows.Globalization>=2.0,<3.0
+winrt-Windows.Foundation>=2.0,<3.0
 
 # 可选：更高精度的备用引擎，体积较大，一般不需要
-# rapidocr-onnxruntime>=1.4
-# onnxruntime>=1.16
+# rapidocr-onnxruntime>=1.4,<2
+# onnxruntime>=1.16,<2

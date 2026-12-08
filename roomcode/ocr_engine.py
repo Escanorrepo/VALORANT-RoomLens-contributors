@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
@@ -90,19 +91,41 @@ def extract_bundled_tesseract() -> Path | None:
     return None
 
 
+_FIND_CACHE: dict[str, tuple[float, Path | None]] = {}
+_FIND_CACHE_TTL = 30.0
+
+
 def find_tesseract(user_path: str = "") -> Path | None:
-    if user_path:
-        p = Path(user_path)
-        if p.is_file():
-            return p
-    for p in _tesseract_candidates():
-        try:
-            if p and p.is_file():
-                return p
-        except Exception:
-            continue
-    # 都找不到时才解压仓库自带的压缩包
-    return extract_bundled_tesseract()
+    """查找 tesseract.exe，结果缓存 30 秒。
+
+    启动时 UI 会对三个引擎各查一遍，每次都重新扫路径 + shutil.which
+    纯属浪费；30 秒 TTL 也保证用户临时装好引擎后不用重启就能用。
+    """
+    key = user_path or ""
+    now = time.time()
+    cached = _FIND_CACHE.get(key)
+    if cached and now - cached[0] < _FIND_CACHE_TTL:
+        path = cached[1]
+        if path is None or path.is_file():
+            return path
+
+    result: Path | None = None
+    user = Path(user_path) if user_path else None
+    if user and user.is_file():
+        result = user
+    if result is None:
+        for p in _tesseract_candidates():
+            try:
+                if p and p.is_file():
+                    result = p
+                    break
+            except Exception:
+                continue
+    if result is None:
+        # 都找不到时才解压仓库自带的压缩包
+        result = extract_bundled_tesseract()
+    _FIND_CACHE[key] = (now, result)
+    return result
 
 
 def preprocess_variants(img: Image.Image, scale: int, multi: bool = True) -> list[Image.Image]:
@@ -121,17 +144,17 @@ def preprocess_variants(img: Image.Image, scale: int, multi: bool = True) -> lis
     if not multi:
         return variants
 
-    # 判断底色明暗，较暗则反色
+    # 上层只用前两张变体，这里最多就产出两张：暗底优先反色，亮底才做二值化。
+    # 之前无条件追加二值化图会造成 1/3 的预处理白算。
     try:
         mean = ImageStat.Stat(img.convert("L")).mean[0]
     except Exception:
         mean = 255
     if mean < 140:
         variants.append(ImageOps.invert(gray))
-
-    # 对比度拉伸 + 二值化
-    enhanced = ImageOps.autocontrast(gray, cutoff=2)
-    variants.append(enhanced.point(lambda p: 255 if p > 150 else 0))
+    else:
+        enhanced = ImageOps.autocontrast(gray, cutoff=2)
+        variants.append(enhanced.point(lambda p: 255 if p > 150 else 0))
     return variants
 
 
@@ -187,6 +210,9 @@ class WindowsOcrEngine(OcrEngine):
         self._ok: bool | None = None
         self._lock = threading.Lock()
         self._engine = None
+        # 事件循环按线程隔离：Windows OCR 的 async 调用必须在创建 loop 的
+        # 线程里跑，thread-local 能防止预热线程与识别线程互相踩
+        self._tls = threading.local()
         self._empty_streak = 0
 
     @property
@@ -199,6 +225,18 @@ class WindowsOcrEngine(OcrEngine):
         if self._engine is None:
             from winrt.windows.media.ocr import OcrEngine
 
+            # 优先英文模型：房间码是纯 ASCII 字母数字，英文 OCR 模型对
+            # 这类混合串的切分比中文模型干净，误连字更少。
+            # 系统没装 en-US 语言包时回退到用户配置语言。
+            try:
+                from winrt.windows.globalization import Language
+
+                eng = OcrEngine.try_create_from_language(Language("en-US"))
+                if eng is not None:
+                    self._engine = eng
+                    return self._engine
+            except Exception:
+                pass
             self._engine = OcrEngine.try_create_from_user_profile_languages()
         return self._engine
 
@@ -228,7 +266,7 @@ class WindowsOcrEngine(OcrEngine):
             s = max(1, int(scale))
             if s > 1:
                 w, h = im.size
-                im = im.resize((w * s, h * s), Image.BILINEAR)
+                im = im.resize((w * s, h * s), Image.Resampling.BILINEAR)
             if sharpen:
                 from PIL import ImageFilter
 
@@ -254,7 +292,13 @@ class WindowsOcrEngine(OcrEngine):
                 eng = self._get_engine()
                 if eng is None:
                     return ""
-                text = asyncio.run(_run(data, eng)).strip()
+                # 用常驻事件循环，避免 asyncio.run() 每轮新建/销毁 loop；
+                # loop 按线程隔离，跨线程调用也不会冲突
+                loop = getattr(self._tls, "loop", None)
+                if loop is None:
+                    loop = asyncio.new_event_loop()
+                    self._tls.loop = loop
+                text = loop.run_until_complete(_run(data, eng)).strip()
                 # 连续太多轮空结果，可能是引擎实例失效，下一轮重建
                 if text:
                     self._empty_streak = 0
@@ -301,30 +345,62 @@ class TesseractEngine(OcrEngine):
                     continue
         return "\n".join(texts)
 
+    def _tess_args(self) -> list[str]:
+        """tesseract 通用参数（语言、白名单、单行识别）。"""
+        args: list[str] = ["-l", "eng"]
+        tessdata = Path(self.exe).parent / "tessdata"
+        if tessdata.is_dir():
+            args += ["--tessdata-dir", str(tessdata)]
+        args += ["--psm", "7", "-c", f"tessedit_char_whitelist={WHITELIST}"]
+        return args
+
     def _run_once(self, img: Image.Image) -> str:
+        """调用 tesseract 识别一张图。
+
+        优先走 stdin/stdout 管道：省掉落盘与清理临时文件，单次快 10~20ms。
+        个别精简版/老版本 tesseract 不支持 stdin 输入，失败时回退到临时文件。
+        """
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        data = buf.getvalue()
+        cmd = [str(self.exe), "stdin", "stdout"] + self._tess_args()
+        try:
+            proc = subprocess.run(
+                cmd, input=data, capture_output=True, timeout=4,
+                creationflags=CREATE_NO_WINDOW,
+            )
+            if proc.returncode == 0:
+                return proc.stdout.decode("utf-8", "ignore").strip()
+        except Exception:
+            pass
+
+        # 回退：临时文件写法（psm 7 失败时换 psm 6 再试一次）
         fd, img_path = tempfile.mkstemp(suffix=".png", dir=self._tmpdir)
         os.close(fd)
         out_base = img_path[:-4]
         out_txt = out_base + ".txt"
         try:
-            img.save(img_path, "PNG")
-            cmd = [str(self.exe), img_path, out_base, "-l", "eng"]
-            tessdata = Path(self.exe).parent / "tessdata"
-            if tessdata.is_dir():
-                cmd += ["--tessdata-dir", str(tessdata)]
-            cmd += ["--psm", "7", "-c", f"tessedit_char_whitelist={WHITELIST}"]
-            proc = subprocess.run(
-                cmd, capture_output=True, timeout=8,
-                creationflags=CREATE_NO_WINDOW,
-            )
-            if proc.returncode != 0:
-                # psm 7 有时会失败，退回 psm 6（多行块）
-                cmd2 = [c for c in cmd]
-                cmd2[cmd2.index("--psm") + 1] = "6"
-                subprocess.run(cmd2, capture_output=True, timeout=8, creationflags=CREATE_NO_WINDOW)
-            if os.path.exists(out_txt):
-                with open(out_txt, "rb") as f:
-                    return f.read().decode("utf-8", "ignore").strip()
+            with open(img_path, "wb") as f:
+                f.write(data)
+            for psm in ("7", "6"):
+                fallback = [str(self.exe), img_path, out_base] + self._tess_args()
+                fallback[fallback.index("--psm") + 1] = psm
+                try:
+                    subprocess.run(
+                        fallback, capture_output=True, timeout=4,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
+                except Exception:
+                    continue
+                if os.path.exists(out_txt):
+                    with open(out_txt, "rb") as f:
+                        text = f.read().decode("utf-8", "ignore").strip()
+                    try:
+                        os.remove(out_txt)
+                    except Exception:
+                        pass
+                    if text:
+                        return text
             return ""
         finally:
             for p in (img_path, out_txt):

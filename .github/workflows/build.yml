@@ -22,16 +22,24 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
 
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+        shell: pwsh
+
       - name: Build
         run: |
           python -m PyInstaller --noconfirm --onedir --windowed `
             --name RoomLens `
             --icon assets/icon.ico `
+            --version-file version_info.txt `
             --collect-all winrt `
             --collect-submodules roomcode `
+            --add-data "tools\Tesseract-OCR.zip;tools" `
             --exclude-module rapidocr_onnxruntime `
             --exclude-module onnxruntime `
             --exclude-module numpy `
+            --exclude-module matplotlib `
+            --exclude-module scipy `
             app.py
         shell: pwsh
 

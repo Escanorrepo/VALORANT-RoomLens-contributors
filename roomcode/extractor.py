@@ -44,19 +44,21 @@ def extract_candidates(text: str, fuzzy: bool = True, limit: int = 8) -> list[st
 
     found: dict[str, int] = {}
 
-    # 先按原始文本切 token（保留原有顺序信息）
+    # 先按原始文本切 token，作为出现次数基准
     for token in TOKEN_RE.findall(text):
         code = correct_token(token, fuzzy=fuzzy)
         if code:
             found[code] = found.get(code, 0) + 1
 
-    # 再尝试整段去噪后切 token（应对空格、标点插入的情况）
+    # 再扫一遍去噪文本，处理空格/标点把码拆开的情况。
+    # 这里只补充前面没抓到的候选：同一个码如果已被 TOKEN_RE 计数，
+    # 滑动窗口再计一次会翻倍，排序就失真了。
     flat = clean(text)
     for i in range(0, max(0, len(flat) - 5)):
         token = flat[i:i + 6]
         code = correct_token(token, fuzzy=fuzzy)
-        if code:
-            found[code] = found.get(code, 0) + 1
+        if code and code not in found:
+            found[code] = 1
 
     ranked = sorted(found.items(), key=lambda kv: (-kv[1], kv[0]))
     return [code for code, _ in ranked[:limit]]
