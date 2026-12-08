@@ -2,6 +2,11 @@
 
 **极速屏幕房间码识别 · Windows · 开源 · 免费**
 
+[![Release](https://img.shields.io/github/v/release/Escanorrepo/VALORANT-RoomLens?style=flat-square&color=0f172a)](https://github.com/Escanorrepo/VALORANT-RoomLens/releases)
+[![License](https://img.shields.io/badge/license-MIT-0f172a?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-8b93a1?style=flat-square)]()
+[![Python](https://img.shields.io/badge/python-3.10%2B-8b93a1?style=flat-square)]()
+
 识别屏幕上的「3 位字母 + 3 位数字」组合（如 `ABC123`），命中即写入剪贴板。
 纯本地运行：识别过程不联网、不登录、无账号、无额度限制。
 
