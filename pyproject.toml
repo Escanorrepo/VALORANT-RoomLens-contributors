@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roomlens"
+version = "1.0.0"
+description = "Lightning-fast on-screen room code reader for Windows"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["ocr", "screenshot", "game", "windows", "room-code"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Operating System :: Microsoft :: Windows",
+    "License :: OSI Approved :: MIT License",
+    "Environment :: Win32 (MS Windows)",
+]
+dependencies = [
+    "customtkinter>=5.2,<7",
+    "mss>=9.0",
+    "Pillow>=10.0",
+    "winrt-runtime>=2.0",
+    "winrt-Windows.Media.Ocr>=2.0",
+    "winrt-Windows.Graphics.Imaging>=2.0",
+    "winrt-Windows.Storage.Streams>=2.0",
+    "winrt-Windows.Globalization>=2.0",
+    "winrt-Windows.Foundation>=2.0",
+]
+
+[project.optional-dependencies]
+highaccuracy = ["rapidocr-onnxruntime>=1.4", "onnxruntime>=1.16"]
+dev = ["pyinstaller>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/Escanorrepo/VALORANT-RoomLens"
+Repository = "https://github.com/Escanorrepo/VALORANT-RoomLens"
+Issues = "https://github.com/Escanorrepo/VALORANT-RoomLens/issues"
+
+[tool.setuptools]
+py-modules = ["app"]
+
+[tool.setuptools.packages.find]
+include = ["roomcode*"]

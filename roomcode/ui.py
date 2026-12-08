@@ -1,0 +1,1010 @@
+# -*- coding: utf-8 -*-
+"""界面层：主窗口、屏幕区域选择器、设置窗口。"""
+from __future__ import annotations
+
+import ctypes
+import queue
+import threading
+import time
+import tkinter as tk
+import webbrowser
+from tkinter import filedialog, messagebox
+from typing import Callable
+
+import customtkinter as ctk
+from PIL import Image
+
+from . import clipboard
+from .config import APP_TITLE, Config
+from .extractor import STRICT_RE
+from .hotkey import GlobalHotkeys
+from .ocr_engine import engine_status, find_tesseract
+from .update import DEFAULT_REPO, check_latest
+from .worker import RecognitionWorker
+
+# 配色（白 · 极简高级）
+BG = "#F7F8FA"
+CARD = "#FFFFFF"
+CARD_2 = "#F4F5F7"
+BORDER = "#ECEEF2"
+TEXT = "#0F172A"
+MUTED = "#8B93A1"
+FAINT = "#B9BFC9"
+ACCENT = "#0F172A"
+ACCENT_HOVER = "#000000"
+OK = "#0E9F6E"
+OK_DIM = "#EAF7F1"
+WARN = "#B45309"
+DANGER = "#DC2626"
+SOFT_BG = "#F6F7F9"
+BTN_SOFT = "#FFFFFF"
+BTN_SOFT_HOVER = "#F3F4F6"
+
+FONT_UI = "Microsoft YaHei UI"
+FONT_MONO = "Consolas"
+FONT_EN = "Segoe UI"
+
+# 引擎显示名 -> 内部键
+ENGINE_LABELS = {
+    "系统 OCR（最快）": "winocr",
+    "Tesseract（兼容）": "tesseract",
+    "RapidOCR（高精度）": "rapidocr",
+}
+ENGINE_KEYS_TO_LABEL = {v: k for k, v in ENGINE_LABELS.items()}
+
+if hasattr(ctypes, "windll"):
+    _user32 = ctypes.windll.user32
+else:  # pragma: no cover
+    _user32 = None
+
+
+def virtual_screen() -> tuple[int, int, int, int]:
+    """返回虚拟桌面 (x, y, w, h)，支持多显示器。"""
+    if _user32 is None:
+        return 0, 0, 1920, 1080
+    try:
+        x = _user32.GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
+        y = _user32.GetSystemMetrics(77)   # SM_YVIRTUALSCREEN
+        w = _user32.GetSystemMetrics(78)   # SM_CXVIRTUALSCREEN
+        h = _user32.GetSystemMetrics(79)   # SM_CYVIRTUALSCREEN
+        if w <= 0 or h <= 0:
+            raise ValueError
+        return x, y, w, h
+    except Exception:
+        return 0, 0, 1920, 1080
+
+
+class ScreenSelector:
+    """全屏半透明覆盖层，鼠标拖拽框选监控区域，ESC 取消。"""
+
+    def __init__(self, parent: tk.Misc, on_done: Callable[[tuple[int, int, int, int] | None], None]):
+        self.on_done = on_done
+        self.start_x = 0
+        self.start_y = 0
+        self.rect_id = None
+        self.text_id = None
+        self.done = False
+
+        vx, vy, vw, vh = virtual_screen()
+        self.vx, self.vy = vx, vy
+
+        self.top = tk.Toplevel(parent)
+        self.top.overrideredirect(True)
+        self.top.attributes("-topmost", True)
+        self.top.attributes("-alpha", 0.30)
+        try:
+            self.top.geometry(f"{vw}x{vh}+{vx}+{vy}")
+        except Exception:
+            self.top.geometry(f"{vw}x{vh}+0+0")
+
+        self.canvas = tk.Canvas(self.top, bg="#8A919C", highlightthickness=0, cursor="cross")
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.create_text(
+            vw // 2, 60, text="按住左键拖拽框选监控区域，松开完成，按 ESC 取消",
+            fill="#FFFFFF", font=(FONT_UI, 16), tags="hint",
+        )
+
+        self.canvas.bind("<ButtonPress-1>", self._on_press)
+        self.canvas.bind("<B1-Motion>", self._on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.top.bind("<Escape>", self._cancel)
+        self.top.bind("<Button-3>", self._cancel)
+        self.top.protocol("WM_DELETE_WINDOW", self._cancel)
+
+        self.top.focus_force()
+        try:
+            self.top.grab_set()
+        except Exception:
+            pass
+
+    def _on_press(self, event) -> None:
+        self.start_x, self.start_y = event.x, event.y
+        if self.rect_id:
+            self.canvas.delete(self.rect_id)
+        self.rect_id = self.canvas.create_rectangle(
+            self.start_x, self.start_y, self.start_x, self.start_y,
+            outline=ACCENT, width=3,
+        )
+
+    def _on_drag(self, event) -> None:
+        if not self.rect_id:
+            return
+        self.canvas.coords(self.rect_id, self.start_x, self.start_y, event.x, event.y)
+        w = abs(event.x - self.start_x)
+        h = abs(event.y - self.start_y)
+        x = min(self.start_x, event.x) + self.vx
+        y = min(self.start_y, event.y) + self.vy
+        label = f"X {x}   Y {y}   {w} x {h}"
+        if self.text_id:
+            self.canvas.itemconfigure(self.text_id, text=label)
+        else:
+            self.text_id = self.canvas.create_text(
+                self.start_x + 8, max(12, self.start_y - 16), text=label,
+                fill="#FBBF24", anchor="w", font=(FONT_MONO, 12),
+            )
+
+    def _on_release(self, event) -> None:
+        w = abs(event.x - self.start_x)
+        h = abs(event.y - self.start_y)
+        if w < 6 or h < 6:
+            self._cancel(None)
+            return
+        x = min(self.start_x, event.x) + self.vx
+        y = min(self.start_y, event.y) + self.vy
+        area = (int(x), int(y), int(w), int(h))
+        self._finish(area)
+
+    def _cancel(self, _event=None) -> None:
+        self._finish(None)
+
+    def _finish(self, area) -> None:
+        if self.done:
+            return
+        self.done = True
+        try:
+            self.top.grab_release()
+        except Exception:
+            pass
+        try:
+            self.top.destroy()
+        except Exception:
+            pass
+        try:
+            self.on_done(area)
+        except Exception:
+            pass
+
+
+class SettingsWindow:
+    """设置面板：引擎、节奏、复制、停止、路径。"""
+
+    def __init__(self, parent: tk.Misc, cfg: Config, on_save: Callable[[], None]):
+        self.cfg = cfg
+        self.on_save = on_save
+
+        self.top = ctk.CTkToplevel(parent)
+        self.top.title("设置")
+        self.top.geometry("560x640")
+        self.top.configure(fg_color=BG)
+        self.top.resizable(False, False)
+        self.top.transient(parent)
+        try:
+            self.top.grab_set()
+        except Exception:
+            pass
+
+        pad = {"padx": 24, "pady": (8, 0)}
+
+        title = ctk.CTkLabel(self.top, text="偏好设置", font=ctk.CTkFont(FONT_UI, 20, "bold"), text_color=TEXT)
+        title.pack(anchor="w", padx=24, pady=(20, 4))
+        sub = ctk.CTkLabel(
+            self.top, text="所有设置只保存在本机，不会上传；修改后即时生效。",
+            font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED,
+        )
+        sub.pack(anchor="w", padx=24, pady=(0, 12))
+
+        body = ctk.CTkScrollableFrame(self.top, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+
+        # 引擎
+        row = self._row(body, "识别引擎")
+        self.engine_var = tk.StringVar(value=ENGINE_KEYS_TO_LABEL.get(cfg.get("engine"), "系统 OCR（最快）"))
+        ctk.CTkOptionMenu(
+            row, values=list(ENGINE_LABELS.keys()), variable=self.engine_var,
+            width=190, height=32, fg_color=CARD_2, button_color=CARD_2,
+            button_hover_color=BORDER, dropdown_fg_color=CARD, text_color=TEXT,
+            font=ctk.CTkFont(FONT_UI, 13),
+        ).pack(side="right")
+        hint = ctk.CTkLabel(
+            body, text="系统 OCR：进程内调用，约 0.015 秒/次，最快；Tesseract：约 0.25 秒/次，兼容性好；RapidOCR：最准但约 1 秒/次。",
+            font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED, wraplength=470, justify="left",
+        )
+        hint.pack(anchor="w", padx=24, pady=(2, 6))
+
+        # 复核
+        self.var_verify = tk.BooleanVar(value=bool(cfg.get("verify_enabled")))
+        self._switch(body, "命中后用 Tesseract 复核", "只在识别到候选码时多花 0.25 秒做一次严格校验，几乎不影响整体速度，但能大幅降低误识别", self.var_verify)
+
+        # 间隔
+        self.interval_label, self.interval_slider = self._slider(body, "扫描间隔", 50, 1000, cfg.get("interval_ms"), "ms")
+        # 放大
+        self.scale_label, self.scale_slider = self._slider(body, "图像放大倍数", 1, 5, cfg.get("scale"), "x")
+
+        # 开关组
+        self.var_multi = tk.BooleanVar(value=bool(cfg.get("preprocess")))
+        self._switch(body, "多套预处理（反色 / 二值化）", "深色背景、彩色字体时更稳，略微增加耗时", self.var_multi)
+
+        self.var_fuzzy = tk.BooleanVar(value=bool(cfg.get("fuzzy_mode")))
+        self._switch(body, "模糊字符纠错", "自动把 0/O、1/I、5/S、8/B、4/G 互转修正", self.var_fuzzy)
+
+        self.var_copy = tk.BooleanVar(value=bool(cfg.get("auto_copy")))
+        self._switch(body, "命中后自动复制", "识别到房间码后写入剪贴板", self.var_copy)
+
+        self.var_sound = tk.BooleanVar(value=bool(cfg.get("play_sound")))
+        self._switch(body, "命中提示音", "发出一声短提示音", self.var_sound)
+
+        self.var_hotkey = tk.BooleanVar(value=bool(cfg.get("hotkey_toggle")))
+        self._switch(body, "全局热键 F6 / F7", "F6 开始或停止，F7 框选区域（在任何窗口都生效）", self.var_hotkey)
+
+        self.var_update = tk.BooleanVar(value=bool(cfg.get("check_update")))
+        self._switch(body, "启动时检查新版本", "只向 GitHub 发一个只读请求，不收集任何信息；不需要可以关掉", self.var_update)
+
+        # 自动停止
+        row3 = self._row(body, "命中后自动停止")
+        self.stop_entry = ctk.CTkEntry(
+            row3, width=90, height=32, fg_color=CARD_2, border_color=BORDER,
+            font=ctk.CTkFont(FONT_MONO, 13),
+        )
+        self.stop_entry.insert(0, str(cfg.get("auto_stop_after")))
+        self.stop_entry.pack(side="right")
+        ctk.CTkLabel(row3, text="秒（0 表示不停止）", font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED).pack(side="right", padx=(0, 8))
+
+        # 连续确认
+        row4 = self._row(body, "连续确认帧数")
+        self.confirm_entry = ctk.CTkEntry(
+            row4, width=90, height=32, fg_color=CARD_2, border_color=BORDER,
+            font=ctk.CTkFont(FONT_MONO, 13),
+        )
+        self.confirm_entry.insert(0, str(cfg.get("confirm_frames")))
+        self.confirm_entry.pack(side="right")
+        ctk.CTkLabel(row4, text="帧（1 = 立即确认）", font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED).pack(side="right", padx=(0, 8))
+
+        # Tesseract 路径
+        row5 = self._row(body, "Tesseract 路径")
+        btn_browse = ctk.CTkButton(
+            row5, text="浏览", width=64, height=32, fg_color=BTN_SOFT, hover_color=BTN_SOFT_HOVER,
+            text_color=TEXT, border_width=1, border_color=BORDER,
+            font=ctk.CTkFont(FONT_UI, 12), command=self._browse_tesseract,
+        )
+        btn_browse.pack(side="right")
+        self.tess_entry = ctk.CTkEntry(
+            row5, width=250, height=32, fg_color=CARD_2, border_color=BORDER,
+            font=ctk.CTkFont(FONT_UI, 12), placeholder_text="留空自动探测",
+        )
+        self.tess_entry.insert(0, cfg.get("tesseract_path") or "")
+        self.tess_entry.pack(side="right", padx=(0, 8))
+
+        # 底部按钮
+        footer = ctk.CTkFrame(self.top, fg_color="transparent")
+        footer.pack(fill="x", padx=24, pady=(0, 18))
+        ctk.CTkButton(
+            footer, text="保存设置", height=40, corner_radius=10, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+            text_color="#FFFFFF", font=ctk.CTkFont(FONT_UI, 14, "bold"), command=self._save,
+        ).pack(side="right")
+        ctk.CTkButton(
+            footer, text="取消", height=40, width=90, corner_radius=10, fg_color=BTN_SOFT,
+            hover_color=BTN_SOFT_HOVER, text_color=TEXT, border_width=1, border_color=BORDER,
+            font=ctk.CTkFont(FONT_UI, 14), command=self.top.destroy,
+        ).pack(side="right", padx=(0, 10))
+
+    # ---- 小组件 ----
+    def _row(self, parent, label: str):
+        frame = ctk.CTkFrame(parent, fg_color="transparent")
+        frame.pack(fill="x", padx=12, pady=(10, 0))
+        ctk.CTkLabel(frame, text=label, font=ctk.CTkFont(FONT_UI, 14), text_color=TEXT).pack(side="left")
+        return frame
+
+    def _slider(self, parent, label, frm, to, value, unit):
+        frame = ctk.CTkFrame(parent, fg_color="transparent")
+        frame.pack(fill="x", padx=12, pady=(14, 0))
+        ctk.CTkLabel(frame, text=label, font=ctk.CTkFont(FONT_UI, 14), text_color=TEXT).pack(side="left")
+
+        value_label = ctk.CTkLabel(
+            frame, text=f"{int(value)}{unit}", font=ctk.CTkFont(FONT_MONO, 13), text_color=MUTED, width=70,
+        )
+        value_label.pack(side="right")
+
+        slider = ctk.CTkSlider(
+            parent, from_=frm, to=to, number_of_steps=int(to - frm),
+            height=18, fg_color=BORDER, progress_color=ACCENT, button_color=ACCENT,
+            button_hover_color=ACCENT_HOVER,
+        )
+        slider.set(int(value))
+        slider.pack(fill="x", padx=12, pady=(6, 0))
+
+        def _update(v):
+            value_label.configure(text=f"{int(round(v))}{unit}")
+
+        slider.configure(command=_update)
+
+        holder = ctk.CTkFrame(parent, fg_color="transparent", height=1)
+        holder.pack()
+        return value_label, slider
+
+    def _switch(self, parent, title: str, desc: str, var):
+        frame = ctk.CTkFrame(parent, fg_color="transparent")
+        frame.pack(fill="x", padx=12, pady=(12, 0))
+        left = ctk.CTkFrame(frame, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(left, text=title, font=ctk.CTkFont(FONT_UI, 14), text_color=TEXT).pack(anchor="w")
+        ctk.CTkLabel(left, text=desc, font=ctk.CTkFont(FONT_UI, 12), text_color=MUTED).pack(anchor="w")
+        ctk.CTkSwitch(
+            frame, text="", variable=var, width=44, switch_width=44, switch_height=22,
+            progress_color=ACCENT, button_color=ACCENT, fg_color=BORDER,
+        ).pack(side="right")
+
+    def _browse_tesseract(self) -> None:
+        path = filedialog.askopenfilename(
+            title="选择 tesseract.exe", filetypes=[("可执行文件", "*.exe"), ("所有文件", "*.*")]
+        )
+        if path:
+            self.tess_entry.delete(0, "end")
+            self.tess_entry.insert(0, path)
+
+    def _save(self) -> None:
+        cfg = self.cfg
+        cfg.set("engine", ENGINE_LABELS.get(self.engine_var.get(), "winocr"))
+        cfg.set("interval_ms", int(round(self.interval_slider.get())))
+        cfg.set("scale", int(round(self.scale_slider.get())))
+        cfg.set("preprocess", bool(self.var_multi.get()))
+        cfg.set("verify_enabled", bool(self.var_verify.get()))
+        cfg.set("fuzzy_mode", bool(self.var_fuzzy.get()))
+        cfg.set("auto_copy", bool(self.var_copy.get()))
+        cfg.set("play_sound", bool(self.var_sound.get()))
+        cfg.set("hotkey_toggle", bool(self.var_hotkey.get()))
+        cfg.set("check_update", bool(self.var_update.get()))
+        try:
+            cfg.set("auto_stop_after", max(0, int(self.stop_entry.get() or 0)))
+        except Exception:
+            cfg.set("auto_stop_after", 0)
+        try:
+            cfg.set("confirm_frames", max(1, min(5, int(self.confirm_entry.get() or 1))))
+        except Exception:
+            cfg.set("confirm_frames", 1)
+        cfg.set("tesseract_path", self.tess_entry.get().strip())
+        cfg.save()
+        self.top.destroy()
+        try:
+            self.on_save()
+        except Exception:
+            pass
+
+
+class MainWindow:
+    def __init__(self, cfg: Config | None = None):
+        self.cfg = cfg or Config()
+        ctk.set_appearance_mode("light")
+
+        self.root = ctk.CTk()
+        self.root.title(APP_TITLE)
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        w, h = 980, 680
+        self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 20)}")
+        self.root.minsize(900, 620)
+        self.root.configure(fg_color=BG)
+
+        self.worker: RecognitionWorker | None = None
+        self.running = False
+        self.hotkeys = GlobalHotkeys()
+
+        self.code_queue: queue.Queue[str] = queue.Queue()
+        self.status_queue: queue.Queue[tuple[str, str]] = queue.Queue()
+        self.correction_queue: queue.Queue[tuple[str, str]] = queue.Queue()
+        self._preview_lock = None
+        self._preview_latest: Image.Image | None = None
+        self._scan_cache = (0, 0.0)
+
+        self._build_ui()
+        self._bind_events()
+        self._refresh_engine_hint()
+        self.root.after(200, self._refresh_preview_once)
+        self._pump()
+        self._check_update_async()
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        self.root.grid_columnconfigure(0, weight=1)
+        self.root.grid_rowconfigure(1, weight=1)
+
+        # 顶栏
+        header = ctk.CTkFrame(self.root, fg_color="transparent", height=72)
+        header.grid(row=0, column=0, sticky="ew", padx=28, pady=(18, 4))
+        header.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            header, text=APP_TITLE, font=ctk.CTkFont(FONT_EN, 27, "bold"), text_color=TEXT,
+        ).grid(row=0, column=0, sticky="w")
+
+        right = ctk.CTkFrame(header, fg_color="transparent")
+        right.grid(row=0, column=2, sticky="e")
+
+        self.status_pill = ctk.CTkLabel(
+            right, text="●  就绪", font=ctk.CTkFont(FONT_UI, 12, "bold"),
+            text_color=OK, height=28,
+        )
+        self.status_pill.pack(side="right")
+
+        self.engine_pill = ctk.CTkLabel(
+            right, text="系统 OCR", font=ctk.CTkFont(FONT_UI, 12),
+            text_color=FAINT, height=28,
+        )
+        self.engine_pill.pack(side="right", padx=(0, 18))
+
+        # 版本提示：默认隐藏，检测到新版本才显示（排在右侧控件左边）
+        self._update_page = ""
+        self.update_hint = ctk.CTkLabel(
+            right, text="", font=ctk.CTkFont(FONT_UI, 12, "bold"),
+            text_color=ACCENT, cursor="hand2",
+        )
+        self.update_hint.bind("<Button-1>", self._open_update_page)
+
+        # 主体
+        body = ctk.CTkFrame(self.root, fg_color="transparent")
+        body.grid(row=1, column=0, sticky="nsew", padx=28, pady=(0, 10))
+        body.grid_columnconfigure(0, weight=0, minsize=356)
+        body.grid_columnconfigure(1, weight=1)
+        body.grid_rowconfigure(0, weight=1)
+
+        left = ctk.CTkFrame(body, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(1, weight=1)
+
+        right = ctk.CTkFrame(body, fg_color="transparent")
+        right.grid(row=0, column=1, sticky="nsew")
+        right.grid_columnconfigure(0, weight=1)
+        right.grid_rowconfigure(1, weight=1)
+
+        # --- 左：监控区域卡片 ---
+        card_area = self._card(left, "监控区域")
+        card_area.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        inner = ctk.CTkFrame(card_area, fg_color="transparent")
+        inner.pack(fill="x", padx=20, pady=(6, 20))
+
+        self.preview_label = ctk.CTkLabel(
+            inner, text="尚未框选",
+            font=ctk.CTkFont(FONT_UI, 11), text_color=FAINT,
+            fg_color=SOFT_BG, corner_radius=10, width=300, height=82,
+        )
+        self.preview_label.pack(fill="x", pady=(0, 12))
+
+        self.area_label = ctk.CTkLabel(
+            inner, text=self._area_text(), font=ctk.CTkFont(FONT_MONO, 12), text_color=MUTED,
+        )
+        self.area_label.pack(fill="x", pady=(0, 12))
+
+        btn_row = ctk.CTkFrame(inner, fg_color="transparent")
+        btn_row.pack(fill="x")
+        self._secondary_btn(btn_row, "框选区域", self.select_area, height=34).pack(
+            side="left", expand=True, fill="x", padx=(0, 5))
+        self._secondary_btn(btn_row, "手动输入", self._manual_area, height=34).pack(
+            side="left", expand=True, fill="x", padx=(5, 0))
+
+        # --- 左：快速参数卡片 ---
+        card_cfg = self._card(left, "识别节奏")
+        card_cfg.grid(row=1, column=0, sticky="nsew")
+        inner2 = ctk.CTkFrame(card_cfg, fg_color="transparent")
+        inner2.pack(fill="x", padx=20, pady=(6, 20))
+
+        self.engine_desc = ctk.CTkLabel(
+            inner2, text="引擎检查中…", font=ctk.CTkFont(FONT_UI, 11), text_color=MUTED,
+            anchor="w", wraplength=300, justify="left",
+        )
+        self.engine_desc.pack(fill="x", pady=(0, 14))
+
+        interval_row = ctk.CTkFrame(inner2, fg_color="transparent")
+        interval_row.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(
+            interval_row, text="扫描间隔", font=ctk.CTkFont(FONT_UI, 12), text_color=TEXT,
+        ).pack(side="left")
+        self.interval_show = ctk.CTkLabel(
+            interval_row, text=f"{self.cfg.get('interval_ms')} ms", font=ctk.CTkFont(FONT_MONO, 11), text_color=MUTED,
+        )
+        self.interval_show.pack(side="right")
+
+        self.interval_slider = ctk.CTkSlider(
+            inner2, from_=50, to=1000, number_of_steps=190, height=14,
+            fg_color=BORDER, progress_color=ACCENT, button_color=ACCENT, button_hover_color="#374151",
+            command=self._on_interval,
+        )
+        self.interval_slider.set(int(self.cfg.get("interval_ms")))
+        self.interval_slider.pack(fill="x", pady=(0, 14))
+
+        self._secondary_btn(inner2, "更多设置", self.open_settings, height=32, font_size=12).pack(fill="x")
+
+        # --- 右：结果卡片 ---
+        card_result = self._card(right, "识别结果")
+        card_result.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        inner3 = ctk.CTkFrame(card_result, fg_color="transparent")
+        inner3.pack(fill="both", expand=True, padx=20, pady=(6, 20))
+
+        self.code_label = ctk.CTkLabel(
+            inner3, text="------", font=ctk.CTkFont(FONT_MONO, 50, "bold"), text_color="#CBD1DA",
+            fg_color=SOFT_BG, corner_radius=12, height=128,
+        )
+        self.code_label.pack(fill="x")
+
+        self.result_hint = ctk.CTkLabel(
+            inner3, text="等待开始识别", font=ctk.CTkFont(FONT_UI, 11), text_color=MUTED, anchor="w",
+        )
+        self.result_hint.pack(fill="x", pady=(10, 12))
+
+        act_row = ctk.CTkFrame(inner3, fg_color="transparent")
+        act_row.pack(fill="x")
+        self.copy_btn = self._secondary_btn(act_row, "复制结果", self.copy_last, height=32, width=104, font_size=12)
+        self.copy_btn.pack(side="left")
+        self.copy_btn.configure(state="disabled")
+        self.scan_label = ctk.CTkLabel(
+            act_row, text="扫描 0 次 · 单轮 0 ms", font=ctk.CTkFont(FONT_MONO, 11), text_color=FAINT,
+        )
+        self.scan_label.pack(side="right")
+
+        # --- 右：历史卡片 ---
+        card_hist = self._card(right, "识别历史")
+        card_hist.grid(row=1, column=0, sticky="nsew")
+        hist_head = ctk.CTkFrame(card_hist, fg_color="transparent")
+        hist_head.pack(fill="x", padx=20, pady=(20, 0))
+        ctk.CTkLabel(
+            hist_head, text="本次运行命中的房间码", font=ctk.CTkFont(FONT_UI, 11), text_color=MUTED,
+        ).pack(side="left")
+        self._secondary_btn(hist_head, "清空", self.clear_history, height=24, width=50, font_size=11).pack(side="right")
+
+        self.history_frame = ctk.CTkScrollableFrame(card_hist, fg_color=SOFT_BG, corner_radius=10)
+        self.history_frame.pack(fill="both", expand=True, padx=20, pady=(10, 20))
+        self.history_empty = ctk.CTkLabel(
+            self.history_frame, text="暂无记录",
+            font=ctk.CTkFont(FONT_UI, 11), text_color=FAINT,
+        )
+        self.history_empty.pack(pady=44)
+
+        # 底栏
+        footer = ctk.CTkFrame(self.root, fg_color="transparent")
+        footer.grid(row=2, column=0, sticky="ew", padx=28, pady=(0, 20))
+        footer.grid_columnconfigure(0, weight=1)
+
+        self.main_btn = ctk.CTkButton(
+            footer, text="开始识别  F6", height=46, width=206, corner_radius=10,
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, font=ctk.CTkFont(FONT_UI, 14, "bold"),
+            text_color="#FFFFFF", command=self.toggle_running,
+        )
+        self.main_btn.grid(row=0, column=0, sticky="w")
+
+        self.footer_hint = ctk.CTkLabel(
+            footer, text="F6  开始 / 停止      F7  框选区域", font=ctk.CTkFont(FONT_UI, 11), text_color=MUTED,
+        )
+        self.footer_hint.grid(row=0, column=1, sticky="e")
+
+    def _card(self, parent, title: str) -> ctk.CTkFrame:
+        card = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
+        head = ctk.CTkFrame(card, fg_color="transparent")
+        head.pack(fill="x", padx=20, pady=(18, 0))
+        ctk.CTkLabel(head, text=title, font=ctk.CTkFont(FONT_UI, 12, "bold"), text_color=MUTED).pack(side="left")
+        return card
+
+    def _secondary_btn(self, parent, text: str, command, height: int = 34, width: int = 0,
+                       font_size: int = 12, bold: bool = False) -> ctk.CTkButton:
+        """统一的次要按钮样式（白底、细边框、深色字）。"""
+        weight = "bold" if bold else "normal"
+        return ctk.CTkButton(
+            parent, text=text, command=command, height=height, width=width,
+            corner_radius=8, fg_color=BTN_SOFT, hover_color=BTN_SOFT_HOVER,
+            text_color=TEXT, border_width=1, border_color=BORDER,
+            font=ctk.CTkFont(FONT_UI, font_size, weight),
+        )
+
+    # ------------------------------------------------------------------ 事件
+    def _bind_events(self) -> None:
+        self.root.bind("<F6>", lambda e: self.toggle_running())
+        self.root.bind("<F7>", lambda e: self.select_area())
+        try:
+            self.hotkeys.start({"F6": "toggle", "F7": "area"}, callback=self._on_hotkey) if self.cfg.get("hotkey_toggle") else None
+        except Exception:
+            pass
+
+    def _on_hotkey(self, action: str) -> None:
+        if action == "toggle":
+            self.status_queue.put(("__toggle__", "hotkey"))
+        elif action == "area":
+            self.status_queue.put(("__area__", "hotkey"))
+
+    def _pump(self) -> None:
+        try:
+            while True:
+                code = self.code_queue.get_nowait()
+                self._handle_code(code)
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                old, new = self.correction_queue.get_nowait()
+                self._handle_correction(old, new)
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                msg, level = self.status_queue.get_nowait()
+                if msg == "__toggle__":
+                    self.toggle_running()
+                    continue
+                if msg == "__area__":
+                    self.select_area()
+                    continue
+                if msg.startswith("__update__"):
+                    self._show_update(msg[len("__update__"):], level)
+                    continue
+                self._handle_status(msg, level)
+        except queue.Empty:
+            pass
+
+        # 预览刷新（只取最新一帧，避免积压）
+        try:
+            if self._preview_latest is not None:
+                self._update_preview(self._preview_latest)
+                self._preview_latest = None
+        except Exception:
+            pass
+
+        # 扫描计数
+        count, cost = self._scan_cache
+        if self.running and count >= 0:
+            self.scan_label.configure(text=f"扫描 {count} 次 · 单轮 {int(cost)} ms")
+
+        self.root.after(80, self._pump)
+
+    # ------------------------------------------------------------------ 更新
+    def _check_update_async(self) -> None:
+        """启动时后台查一次最新版本；失败静默，不阻塞界面。"""
+        if not self.cfg.get("check_update"):
+            return
+        repo = str(self.cfg.get("update_repo") or DEFAULT_REPO or "").strip()
+        if "/" not in repo:
+            return
+
+        def _run() -> None:
+            result = check_latest(repo)
+            if result:
+                version, page = result
+                self.status_queue.put((f"__update__{version}", page))
+
+        try:
+            threading.Thread(target=_run, daemon=True, name="UpdateCheck").start()
+        except Exception:
+            pass
+
+    def _show_update(self, version: str, page: str) -> None:
+        self._update_page = page
+        try:
+            self.update_hint.configure(text=f"↑ 新版本 {version}")
+            self.update_hint.pack(side="right", padx=(0, 16))
+        except Exception:
+            pass
+
+    def _open_update_page(self, _event=None) -> None:
+        if self._update_page:
+            try:
+                webbrowser.open(self._update_page)
+            except Exception:
+                pass
+
+    def _handle_status(self, message: str, level: str) -> None:
+        try:
+            if level == "error":
+                self.result_hint.configure(text=message, text_color=DANGER)
+            elif level == "ok":
+                self.result_hint.configure(text=message, text_color=OK)
+            elif level == "idle":
+                if not self.running:
+                    self.result_hint.configure(text=message, text_color=MUTED)
+            else:
+                self.result_hint.configure(text=message, text_color=MUTED)
+        except Exception:
+            pass
+
+    def _handle_code(self, code: str) -> None:
+        self.code_label.configure(text=code, text_color=OK)
+        self.last_code = code
+        self.copy_btn.configure(state="normal")
+        self._add_history(code)
+        auto_copy = bool(self.cfg.get("auto_copy"))
+        if auto_copy:
+            ok = clipboard.copy_text(code)
+            self.result_hint.configure(
+                text=f"已复制到剪贴板（{time.strftime('%H:%M:%S')}）" if ok else "识别成功，但复制失败",
+                text_color=OK if ok else WARN,
+            )
+        else:
+            self.result_hint.configure(text=f"识别成功（{time.strftime('%H:%M:%S')}）", text_color=OK)
+        if self.cfg.get("play_sound"):
+            clipboard.beep(True)
+
+    def _handle_correction(self, old: str, new: str) -> None:
+        """复核发现更准确的码：如果界面上还是旧码，就更正并重新复制。"""
+        try:
+            if getattr(self, "last_code", "") != old:
+                return
+            old_row = None
+            self.code_label.configure(text=new, text_color=OK)
+            self.last_code = new
+            if self.cfg.get("auto_copy"):
+                clipboard.copy_text(new)
+            self.result_hint.configure(text=f"复核修正为 {new}（已重新复制）", text_color=WARN)
+            if self.cfg.get("play_sound"):
+                clipboard.beep(True)
+            # 历史里把旧码替换成新码
+            for child in self.history_frame.winfo_children():
+                try:
+                    for sub in child.winfo_children():
+                        if isinstance(sub, ctk.CTkLabel) and getattr(sub, "cget", None) and sub.cget("text") == old:
+                            sub.configure(text=new, text_color=TEXT)
+                            return
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    def _add_history(self, code: str) -> None:
+        try:
+            self.history_empty.pack_forget()
+        except Exception:
+            pass
+        row = ctk.CTkFrame(self.history_frame, fg_color=CARD_2, corner_radius=10)
+        row.pack(fill="x", pady=4, padx=2)
+        ctk.CTkLabel(
+            row, text=time.strftime("%H:%M:%S"), font=ctk.CTkFont(FONT_MONO, 12), text_color=MUTED, width=70,
+        ).pack(side="left", padx=(12, 6), pady=8)
+        ctk.CTkLabel(
+            row, text=code, font=ctk.CTkFont(FONT_MONO, 16, "bold"), text_color=TEXT,
+        ).pack(side="left", pady=8)
+        ctk.CTkButton(
+            row, text="复制", width=52, height=26, corner_radius=8, fg_color="transparent",
+            hover_color=BORDER, border_width=1, border_color=BORDER, text_color=TEXT,
+            font=ctk.CTkFont(FONT_UI, 12), command=lambda c=code: self._copy_code(c),
+        ).pack(side="right", padx=10)
+
+        # 限制历史条数
+        limit = int(self.cfg.get("history_limit") or 50)
+        children = self.history_frame.winfo_children()
+        while len([c for c in children if isinstance(c, ctk.CTkFrame) and c is not self.history_empty]) > limit:
+            for c in children:
+                if isinstance(c, ctk.CTkFrame) and c is not self.history_empty:
+                    c.destroy()
+                    break
+            children = self.history_frame.winfo_children()
+
+    def clear_history(self) -> None:
+        for c in self.history_frame.winfo_children():
+            if c is not self.history_empty:
+                c.destroy()
+        self.history_empty.pack(pady=40)
+
+    def _copy_code(self, code: str) -> None:
+        if clipboard.copy_text(code):
+            self.result_hint.configure(text=f"已复制 {code}", text_color=OK)
+
+    def copy_last(self) -> None:
+        code = getattr(self, "last_code", "")
+        if code:
+            self._copy_code(code)
+
+    # ------------------------------------------------------------------ 区域
+    def _area_text(self) -> str:
+        x, y, w, h = self.cfg.area
+        return f"X {x}    Y {y}    {w} x {h}"
+
+    def _manual_area(self) -> None:
+        dialog = ctk.CTkInputDialog(text="输入 4 个数字：X Y 宽度 高度（空格分隔）", title="手动输入区域")
+        text = dialog.get_input()
+        if not text:
+            return
+        try:
+            parts = [int(p) for p in text.replace(",", " ").split()]
+            if len(parts) != 4 or parts[2] <= 0 or parts[3] <= 0:
+                raise ValueError
+            self.cfg.set("area", parts)
+            self.area_label.configure(text=self._area_text())
+            self._handle_status("监控区域已更新", "ok")
+        except Exception:
+            messagebox.showerror("输入有误", "请按 X Y 宽度 高度 的格式输入 4 个整数")
+
+    def select_area(self) -> None:
+        try:
+            self.root.withdraw()
+            self.root.after(180, lambda: self._show_selector())
+        except Exception:
+            pass
+
+    def _show_selector(self) -> None:
+        try:
+            ScreenSelector(self.root, self._on_area_selected)
+        except Exception as e:
+            self.root.deiconify()
+            messagebox.showerror("框选失败", str(e))
+
+    def _on_area_selected(self, area) -> None:
+        try:
+            self.root.deiconify()
+            self.root.lift()
+        except Exception:
+            pass
+        if area:
+            self.cfg.set("area", list(area))
+            self.area_label.configure(text=self._area_text())
+            self._handle_status("监控区域已更新", "ok")
+            self._refresh_preview_once()
+            if self.running:
+                self._restart_worker()
+
+    # ------------------------------------------------------------------ 运行
+    def _on_interval(self, value) -> None:
+        v = int(round(value / 10) * 10)
+        self.cfg.set("interval_ms", v, save=False)
+        self.interval_show.configure(text=f"{v} ms")
+
+    def toggle_running(self) -> None:
+        if self.running:
+            self.stop_running()
+        else:
+            self.start_running()
+
+    def start_running(self) -> None:
+        if self.running:
+            return
+        ok, desc = engine_status(self.cfg.get("engine"), self.cfg.get("tesseract_path") or "")
+        if not ok:
+            messagebox.showwarning("引擎不可用", desc)
+            self.open_settings()
+            return
+
+        self.cfg.save()
+        self.running = True
+        self.main_btn.configure(text="停止识别  F6", fg_color=DANGER, hover_color="#B91C1C")
+        self.status_pill.configure(text="●  识别中", text_color=WARN)
+        self.result_hint.configure(text="正在扫描监控区域…", text_color=MUTED)
+        self._start_worker()
+
+    def _start_worker(self) -> None:
+        engine_name = self.cfg.get("engine")
+        scale = 3 if engine_name == "winocr" else int(self.cfg.get("scale"))
+        self.worker = RecognitionWorker(
+            area=self.cfg.area,
+            engine_name=engine_name,
+            interval_ms=int(self.cfg.get("interval_ms")),
+            scale=scale,
+            multi=bool(self.cfg.get("preprocess")),
+            fuzzy=bool(self.cfg.get("fuzzy_mode")),
+            confirm_frames=int(self.cfg.get("confirm_frames") or 1),
+            auto_stop_after=int(self.cfg.get("auto_stop_after") or 0),
+            verify=bool(self.cfg.get("verify_enabled")),
+            tesseract_path=self.cfg.get("tesseract_path") or "",
+            on_code=lambda c: self.code_queue.put(c),
+            on_correction=lambda o, n: self.correction_queue.put((o, n)),
+            on_status=lambda m, l: self.status_queue.put((m, l)),
+            on_scan=self._on_scan_threadsafe,
+            on_preview=self._on_preview_threadsafe,
+        )
+        self.worker.start()
+
+    def _restart_worker(self) -> None:
+        self.stop_running(silent=True)
+        self.start_running()
+
+    def _on_scan_threadsafe(self, count: int, cost: float) -> None:
+        self._scan_cache = (count, cost)
+
+    def _on_preview_threadsafe(self, img) -> None:
+        self._preview_latest = img
+
+    def _update_preview(self, img: Image.Image) -> None:
+        try:
+            w, h = img.size
+            scale = min(300 / max(1, w), 82 / max(1, h), 4)
+            nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
+            resized = img.resize((nw, nh), Image.LANCZOS)
+            ctk_img = ctk.CTkImage(light_image=resized, dark_image=resized, size=(nw, nh))
+            self.preview_label.configure(image=ctk_img, text="")
+            self._preview_ref = ctk_img
+        except Exception:
+            pass
+
+    def _refresh_preview_once(self) -> None:
+        """框选或启动后立即截一张预览，不必等识别循环。"""
+        try:
+            from .capture import ScreenCapture
+
+            cap = ScreenCapture()
+            try:
+                img = cap.grab(self.cfg.area)
+            finally:
+                cap.close()
+            self._update_preview(img)
+        except Exception:
+            pass
+
+    def stop_running(self, silent: bool = False) -> None:
+        self.running = False
+        if self.worker:
+            self.worker.stop()
+            self.worker = None
+        self.main_btn.configure(text="开始识别  F6", fg_color=ACCENT, hover_color=ACCENT_HOVER)
+        self.status_pill.configure(text="●  就绪", text_color=OK)
+        if not silent:
+            self.result_hint.configure(text="已停止识别", text_color=MUTED)
+
+    # ------------------------------------------------------------------ 设置
+    def _refresh_engine_hint(self) -> None:
+        name = self.cfg.get("engine")
+        ok, desc = engine_status(name, self.cfg.get("tesseract_path") or "")
+        if not ok:
+            # 自动回退：系统 OCR -> Tesseract -> RapidOCR
+            for fallback in ("winocr", "tesseract", "rapidocr"):
+                if fallback == name:
+                    continue
+                ok2, _ = engine_status(fallback, self.cfg.get("tesseract_path") or "")
+                if ok2:
+                    self.cfg.set("engine", fallback)
+                    name = fallback
+                    ok, desc = True, "已自动切换到可用引擎"
+                    break
+        label = {
+            "winocr": "系统 OCR（最快）",
+            "tesseract": "Tesseract（兼容）",
+            "rapidocr": "RapidOCR（高精度）",
+        }.get(name, name)
+        text = f"当前引擎　{label}　·　{'已就绪' if ok else '不可用'}"
+        self.engine_desc.configure(text=text, text_color=OK if ok else DANGER)
+        self.engine_pill.configure(text=("系统 OCR" if name == "winocr" else ("Tesseract" if name == "tesseract" else "RapidOCR")))
+
+    def open_settings(self) -> None:
+        SettingsWindow(self.root, self.cfg, self._on_settings_saved)
+
+    def _on_settings_saved(self) -> None:
+        self._refresh_engine_hint()
+        self.interval_slider.set(int(self.cfg.get("interval_ms")))
+        self.interval_show.configure(text=f"{self.cfg.get('interval_ms')} ms")
+        self._bind_hotkey_only()
+        if self.running:
+            self._restart_worker()
+        self._handle_status("设置已保存", "ok")
+
+    def _bind_hotkey_only(self) -> None:
+        try:
+            if self.cfg.get("hotkey_toggle"):
+                self.hotkeys.start({"F6": "toggle", "F7": "area"}, callback=self._on_hotkey)
+            else:
+                self.hotkeys.stop()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ 关闭
+    def _on_close(self) -> None:
+        try:
+            self.cfg.save()
+        except Exception:
+            pass
+        try:
+            self.stop_running(silent=True)
+        except Exception:
+            pass
+        try:
+            self.hotkeys.stop()
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def run(self) -> None:
+        self.root.mainloop()

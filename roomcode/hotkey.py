@@ -1,0 +1,83 @@
+# -*- coding: utf-8 -*-
+"""全局热键（Win32 RegisterHotKey），无需第三方库。"""
+from __future__ import annotations
+
+import ctypes
+import threading
+from ctypes import wintypes
+
+WM_HOTKEY = 0x0312
+MOD_NOREPEAT = 0x4000
+
+VK_MAP = {
+    "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "F5": 0x74, "F6": 0x75,
+    "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
+}
+
+
+class GlobalHotkeys:
+    """在独立线程注册并监听全局热键；回调在热键线程触发。"""
+
+    def __init__(self):
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._registered: list[int] = []
+        self._callback = None
+        self._map: dict[int, str] = {}
+        self._user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
+
+    def start(self, mapping: dict[str, str], callback) -> bool:
+        """mapping: {热键名: 动作名}，例如 {'F6': 'toggle', 'F7': 'area'}。"""
+        if self._user32 is None:
+            return False
+        self.stop()
+        self._callback = callback
+        self._map = {}
+        self._stop.clear()
+
+        self._thread = threading.Thread(target=self._loop, args=(dict(mapping),), daemon=True, name="HotkeyThread")
+        self._thread.start()
+        return True
+
+    def _loop(self, mapping: dict[str, str]) -> None:
+        user32 = self._user32
+        hk_ids = []
+        try:
+            for idx, (key, action) in enumerate(mapping.items(), start=1):
+                vk = VK_MAP.get(key.upper())
+                if not vk:
+                    continue
+                if user32.RegisterHotKey(None, idx, MOD_NOREPEAT, vk):
+                    hk_ids.append(idx)
+                    self._map[idx] = action
+            self._registered = hk_ids
+
+            msg = wintypes.MSG()
+            while not self._stop.is_set():
+                ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if ret == 0 or ret == -1:
+                    break
+                if msg.message == WM_HOTKEY:
+                    action = self._map.get(int(msg.wParam))
+                    if action and self._callback:
+                        try:
+                            self._callback(action)
+                        except Exception:
+                            pass
+        finally:
+            for hk in hk_ids:
+                try:
+                    user32.UnregisterHotKey(None, hk)
+                except Exception:
+                    pass
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread and self._thread.is_alive():
+            try:
+                # 唤醒 GetMessage
+                self._user32.PostThreadMessageW(self._thread.native_id, 0x0012, 0, 0)
+            except Exception:
+                pass
+            self._thread.join(timeout=1.0)
+        self._thread = None

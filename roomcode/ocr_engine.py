@@ -1,0 +1,427 @@
+# -*- coding: utf-8 -*-
+"""OCR 引擎抽象层。
+
+引擎一 Tesseract（默认）：外部 exe，单次约 100~150ms，适合高频轮询。
+引擎二 RapidOCR  ：PP-OCRv4 ONNX 模型，纯 Python，精度更高，单次约 1s，适合慢速高精度。
+引擎三 系统 OCR   ：Windows 自带 OCR（可选，未安装依赖时自动跳过）。
+
+本模块只做"图片 -> 文本"，不做任何业务判断。
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from PIL import Image, ImageOps, ImageStat
+
+from .config import app_dir, data_dir, temp_dir
+
+CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+# 房间码字符集，缩小搜索空间可显著提升精度
+WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+def _tesseract_candidates() -> list[Path]:
+    """按优先级列出可能的 tesseract.exe 路径（兼容源码运行与 PyInstaller 打包）。"""
+    here = app_dir()
+    # PyInstaller onedir 会把 --add-data 的内容放到 _internal（sys._MEIPASS）
+    bundled = Path(getattr(sys, "_MEIPASS", here))
+    out: list[Path] = []
+    for base in (bundled, here, here.parent):
+        out += [
+            base / "tools" / "Tesseract-OCR" / "tesseract.exe",
+            base / "Tesseract-OCR" / "tesseract.exe",
+            base / "_internal" / "Tesseract-OCR" / "tesseract.exe",
+        ]
+    # 首次从 tools/Tesseract-OCR.zip 解压后的缓存位置（仅当程序目录里没有自带时才会命中）
+    out.append(data_dir() / "engine" / "Tesseract-OCR" / "tesseract.exe")
+    out += [
+        Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+        Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Tesseract-OCR" / "tesseract.exe",
+    ]
+    which = None
+    try:
+        import shutil
+
+        which = shutil.which("tesseract")
+    except Exception:
+        pass
+    if which:
+        out.append(Path(which))
+    return out
+
+
+def extract_bundled_tesseract() -> Path | None:
+    """仓库/发布包里带的是 tools/Tesseract-OCR.zip，首次调用时解压到用户缓存目录。
+
+    只在找不到现成引擎、且压缩包存在时执行一次；解压后直接命中缓存，后续零开销。
+    """
+    target_dir = data_dir() / "engine" / "Tesseract-OCR"
+    exe = target_dir / "tesseract.exe"
+    if exe.is_file():
+        return exe
+
+    here = app_dir()
+    bundled = Path(getattr(sys, "_MEIPASS", here))
+    for base in (bundled, here):
+        archive = base / "tools" / "Tesseract-OCR.zip"
+        if not archive.is_file():
+            continue
+        try:
+            import zipfile
+
+            root = data_dir() / "engine"
+            root.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(root)
+        except Exception:
+            return None
+        if exe.is_file():
+            return exe
+        for p in root.rglob("tesseract.exe"):
+            return p
+    return None
+
+
+def find_tesseract(user_path: str = "") -> Path | None:
+    if user_path:
+        p = Path(user_path)
+        if p.is_file():
+            return p
+    for p in _tesseract_candidates():
+        try:
+            if p and p.is_file():
+                return p
+        except Exception:
+            continue
+    # 都找不到时才解压仓库自带的压缩包
+    return extract_bundled_tesseract()
+
+
+def preprocess_variants(img: Image.Image, scale: int, multi: bool = True) -> list[Image.Image]:
+    """生成若干张预处理图：原图放大、反色放大、二值化放大。
+
+    屏幕上的房间码可能是浅底深字，也可能是深底浅字，多套变体可显著降低漏识别。
+    """
+    variants: list[Image.Image] = []
+
+    scale = max(1, int(scale))
+    w, h = img.size
+    big = img.convert("RGB").resize((w * scale, h * scale), Image.LANCZOS)
+    gray = big.convert("L")
+    variants.append(gray)
+
+    if not multi:
+        return variants
+
+    # 判断底色明暗，较暗则反色
+    try:
+        mean = ImageStat.Stat(img.convert("L")).mean[0]
+    except Exception:
+        mean = 255
+    if mean < 140:
+        variants.append(ImageOps.invert(gray))
+
+    # 对比度拉伸 + 二值化
+    enhanced = ImageOps.autocontrast(gray, cutoff=2)
+    variants.append(enhanced.point(lambda p: 255 if p > 150 else 0))
+    return variants
+
+
+class OcrEngine:
+    name = "base"
+
+    def recognize(self, img: Image.Image) -> str:
+        raise NotImplementedError
+
+
+_WINOCR_PROBE: dict[str, bool] = {}
+_WINOCR_PROBE_LOCK = threading.Lock()
+
+
+def _probe_winocr() -> bool:
+    """在与 Tk 主线程隔离的线程里探测系统 OCR，避免 COM 套间冲突导致崩溃。"""
+    with _WINOCR_PROBE_LOCK:
+        if "ok" in _WINOCR_PROBE:
+            return _WINOCR_PROBE["ok"]
+
+        out: list[bool] = []
+
+        def _run() -> None:
+            try:
+                from winrt.windows.media.ocr import OcrEngine
+
+                out.append(OcrEngine.try_create_from_user_profile_languages() is not None)
+            except Exception:
+                out.append(False)
+
+        t = threading.Thread(target=_run, daemon=True, name="WinOcrProbe")
+        t.start()
+        t.join(3.0)
+        ok = bool(out and out[0])
+        _WINOCR_PROBE["ok"] = ok
+        return ok
+
+
+class WindowsOcrEngine(OcrEngine):
+    """Windows 系统自带 OCR（进程内调用，单次约 13ms，无需外部程序）。
+
+    关键优化（实测）：
+    - 缓存 OcrEngine 实例：每次重新创建要重新加载语言数据，单次多花约 55ms；
+    - 用 BMP 而非 PNG 送入内存流：省掉 PNG 压缩与解码；
+    - 等比缩放用 BILINEAR，大区域按面积自动不放大。
+    系统 OCR 对小于约 24px 的文字会漏检，因此小区域默认放大 3 倍。
+    """
+
+    name = "winocr"
+
+    def __init__(self, scale: int = 3):
+        self.scale = max(1, int(scale))
+        self._ok: bool | None = None
+        self._lock = threading.Lock()
+        self._engine = None
+        self._empty_streak = 0
+
+    @property
+    def ready(self) -> bool:
+        if self._ok is None:
+            self._ok = _probe_winocr()
+        return bool(self._ok)
+
+    def _get_engine(self):
+        if self._engine is None:
+            from winrt.windows.media.ocr import OcrEngine
+
+            self._engine = OcrEngine.try_create_from_user_profile_languages()
+        return self._engine
+
+    def _scale_for(self, img: Image.Image) -> int:
+        """按面积自适应：放大后总像素不超过约 50 万，大区域自动降档以保速度。"""
+        w, h = img.size
+        s = self.scale
+        while s > 1 and (w * s) * (h * s) > 500_000:
+            s -= 1
+        return max(1, s)
+
+    def recognize(self, img: Image.Image) -> str:
+        return self.recognize_scale(img, self._scale_for(img))
+
+    def recognize_scale(self, img: Image.Image, scale: int, sharpen: bool = False) -> str:
+        """按指定放大倍数识别一次；sharpen=True 时先锐化（可救回部分粘连字体）。"""
+        if not self.ready:
+            return ""
+        try:
+            import asyncio
+            import io
+
+            from winrt.windows.graphics.imaging import BitmapDecoder
+            from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
+
+            im = img.convert("RGB")
+            s = max(1, int(scale))
+            if s > 1:
+                w, h = im.size
+                im = im.resize((w * s, h * s), Image.BILINEAR)
+            if sharpen:
+                from PIL import ImageFilter
+
+                im = im.filter(ImageFilter.SHARPEN)
+
+            buf = io.BytesIO()
+            im.save(buf, "BMP")
+            data = buf.getvalue()
+
+            async def _run(raw: bytes, eng) -> str:
+                stream = InMemoryRandomAccessStream()
+                writer = DataWriter(stream)
+                writer.write_bytes(raw)
+                await writer.store_async()
+                writer.detach_stream()
+                stream.seek(0)
+                decoder = await BitmapDecoder.create_async(stream)
+                bitmap = await decoder.get_software_bitmap_async()
+                result = await eng.recognize_async(bitmap)
+                return result.text or ""
+
+            with self._lock:
+                eng = self._get_engine()
+                if eng is None:
+                    return ""
+                text = asyncio.run(_run(data, eng)).strip()
+                # 连续太多轮空结果，可能是引擎实例失效，下一轮重建
+                if text:
+                    self._empty_streak = 0
+                else:
+                    self._empty_streak += 1
+                    if self._empty_streak > 40:
+                        self._engine = None
+                        self._empty_streak = 0
+                return text
+        except Exception:
+            with self._lock:
+                self._engine = None
+            return ""
+
+
+class TesseractEngine(OcrEngine):
+    name = "tesseract"
+
+    def __init__(self, exe_path: str = "", multi: bool = True, scale: int = 3):
+        self.exe = find_tesseract(exe_path)
+        self.multi = multi
+        self.scale = scale
+        self._tmpdir = str(temp_dir())
+        self._lock = threading.Lock()
+
+    @property
+    def ready(self) -> bool:
+        return self.exe is not None
+
+    def recognize(self, img: Image.Image) -> str:
+        if not self.exe:
+            return ""
+        texts: list[str] = []
+        variants = preprocess_variants(img, self.scale, self.multi)
+        with self._lock:
+            for idx, variant in enumerate(variants):
+                if idx >= 2:  # 最多两张变体，保证速度
+                    break
+                try:
+                    text = self._run_once(variant)
+                    if text.strip():
+                        texts.append(text)
+                except Exception:
+                    continue
+        return "\n".join(texts)
+
+    def _run_once(self, img: Image.Image) -> str:
+        fd, img_path = tempfile.mkstemp(suffix=".png", dir=self._tmpdir)
+        os.close(fd)
+        out_base = img_path[:-4]
+        out_txt = out_base + ".txt"
+        try:
+            img.save(img_path, "PNG")
+            cmd = [str(self.exe), img_path, out_base, "-l", "eng"]
+            tessdata = Path(self.exe).parent / "tessdata"
+            if tessdata.is_dir():
+                cmd += ["--tessdata-dir", str(tessdata)]
+            cmd += ["--psm", "7", "-c", f"tessedit_char_whitelist={WHITELIST}"]
+            proc = subprocess.run(
+                cmd, capture_output=True, timeout=8,
+                creationflags=CREATE_NO_WINDOW,
+            )
+            if proc.returncode != 0:
+                # psm 7 有时会失败，退回 psm 6（多行块）
+                cmd2 = [c for c in cmd]
+                cmd2[cmd2.index("--psm") + 1] = "6"
+                subprocess.run(cmd2, capture_output=True, timeout=8, creationflags=CREATE_NO_WINDOW)
+            if os.path.exists(out_txt):
+                with open(out_txt, "rb") as f:
+                    return f.read().decode("utf-8", "ignore").strip()
+            return ""
+        finally:
+            for p in (img_path, out_txt):
+                try:
+                    if os.path.exists(p):
+                        os.remove(p)
+                except Exception:
+                    pass
+
+
+class RapidOcrEngine(OcrEngine):
+    name = "rapidocr"
+
+    def __init__(self):
+        self._engine = None
+        self._lock = threading.Lock()
+        self._error = ""
+
+    @property
+    def ready(self) -> bool:
+        try:
+            import rapidocr_onnxruntime  # noqa: F401
+            return True
+        except Exception as e:  # pragma: no cover
+            self._error = str(e)
+            return False
+
+    def recognize(self, img: Image.Image) -> str:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+        except Exception:
+            return ""
+        with self._lock:
+            if self._engine is None:
+                try:
+                    self._engine = RapidOCR()
+                except Exception:
+                    return ""
+            try:
+                import numpy as np
+
+                arr = np.array(img.convert("RGB"))
+                # 只做识别，跳过检测/方向分类，速度提升数倍
+                try:
+                    result, _ = self._engine(arr, use_det=False, use_cls=False, use_rec=True)
+                except TypeError:
+                    result, _ = self._engine(arr)
+                if not result:
+                    return ""
+                parts = []
+                for item in result:
+                    if isinstance(item, (list, tuple)) and len(item) >= 2:
+                        parts.append(str(item[1]))
+                return "\n".join(parts)
+            except Exception:
+                return ""
+
+
+_ENGINES: dict[str, OcrEngine] = {}
+_ENGINE_LOCK = threading.Lock()
+
+
+def get_engine(name: str, tesseract_path: str = "", multi: bool = True, scale: int = 3) -> OcrEngine | None:
+    """按名称返回可用引擎；不可用时返回 None（由界面提示）。"""
+    cache_key = f"{name}:{tesseract_path}:{multi}:{scale}"
+    with _ENGINE_LOCK:
+        if cache_key in _ENGINES:
+            return _ENGINES[cache_key]
+        if name == "winocr":
+            eng: OcrEngine = WindowsOcrEngine(scale=scale)
+            ok = eng.ready
+        elif name == "rapidocr":
+            eng = RapidOcrEngine()
+            ok = eng.ready
+        else:
+            eng = TesseractEngine(tesseract_path, multi=multi, scale=scale)
+            ok = eng.ready
+        if not ok:
+            return None
+        _ENGINES[cache_key] = eng
+        return eng
+
+
+def engine_status(name: str, tesseract_path: str = "") -> tuple[bool, str]:
+    """给界面用的可用性检查。"""
+    if name == "winocr":
+        if _probe_winocr():
+            return True, "系统 OCR 就绪（约 0.015 秒/轮，最快）"
+        return False, "系统 OCR 不可用，可改用 Tesseract 引擎"
+    if name == "rapidocr":
+        try:
+            import rapidocr_onnxruntime  # noqa: F401
+
+            return True, "RapidOCR 就绪（高精度）"
+        except Exception:
+            return False, "未安装 RapidOCR，可改用 Tesseract 引擎"
+    p = find_tesseract(tesseract_path)
+    if p:
+        return True, "Tesseract 就绪（约 0.25 秒/次）"
+    return False, "未找到 tesseract.exe，请在设置里指定路径"
