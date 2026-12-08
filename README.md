@@ -20,7 +20,7 @@
 
 **VALORANT RoomLens** 是给《无畏契约》(VALORANT) 玩家用的房间码识别工具。开黑前，好友发来的房间码通常出现在聊天窗或邀请弹窗里，一边看一边手打很容易敲错；这个工具只盯住屏幕上的那一小块区域，认出 6 位房间码后直接放进剪贴板，`Ctrl+V` 就能粘贴。
 
-**VALORANT-RoomLens-contributors** 是本项目的署名与维护者，指参与 VALORANT RoomLens 开发、测试、文档和本地化的贡献者集合。代码、Issue、Pull Request 都在公开仓库里协作，任何人都可以提交改进。
+项目由 [**Escanorrepo**](https://github.com/Escanorrepo) 发起并维护；参与开发、测试、文档和本地化的贡献者统称 **VALORANT-RoomLens-contributors**。代码、Issue、Pull Request 都在公开仓库里协作，任何人都可以提交改进。
 
 程序只读取屏幕像素，不读写游戏内存、不注入进程、不修改游戏客户端；与 Riot Games、腾讯及《无畏契约》官方没有任何关联，也未获其背书。
 
