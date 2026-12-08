@@ -7,6 +7,9 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-8b93a1?style=flat-square)]()
 [![Python](https://img.shields.io/badge/python-3.10%2B-8b93a1?style=flat-square)]()
 
+> [!WARNING]
+> **本项目没有进行过任何反作弊测试。** 没有在 Vanguard 或其他反作弊环境下验证过兼容性，也没有评估过它会不会被判定为第三方辅助工具。是否在开启反作弊的环境中使用、由此产生的账号封禁或其他后果，**完全由使用者自行承担**。程序首次启动会弹出同一份免责声明，确认接受后才能进入主界面。
+
 识别屏幕上的「3 位字母 + 3 位数字」组合（如 `ABC123`），命中即写入剪贴板。
 纯本地运行：识别过程不联网、不登录、无账号、无额度限制。
 

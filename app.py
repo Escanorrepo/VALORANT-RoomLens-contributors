@@ -161,7 +161,7 @@ def main() -> int:
         return 1
 
     cfg = apply_config_env()
-    window = MainWindow(cfg)
+    window = MainWindow(cfg, skip_disclaimer=("--selftest" in sys.argv))
     if "--selftest" in sys.argv:
         window.root.after(1500, window.root.destroy)
         window.root.after(300, lambda: print("SELFTEST OK"))

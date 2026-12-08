@@ -31,6 +31,7 @@ DEFAULTS = {
     "history_limit": 50,
     "check_update": True,             # 启动时检查新版本（只读请求，可关闭）
     "update_repo": "",                # "用户名/仓库名"，留空则不检查
+    "disclaimer_accepted": False,     # 是否已确认免责声明（首次启动弹窗）
 }
 
 
