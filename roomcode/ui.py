@@ -260,6 +260,7 @@ class SettingsPanel(ctk.CTkFrame):
 
         body = ctk.CTkScrollableFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.body = body
 
         # ── 分组：识别引擎
         g1 = self._section(body, "识别引擎")
@@ -893,6 +894,12 @@ class MainWindow:
                 self.footer.grid_remove()
         except Exception:
             pass
+        # 每次进设置页都从顶部开始，别停在上次滚到的位置
+        if index == 2:
+            try:
+                self.settings_panel.body._parent_canvas.yview_moveto(0.0)
+            except Exception:
+                pass
 
     def _open_repo(self) -> None:
         try:
