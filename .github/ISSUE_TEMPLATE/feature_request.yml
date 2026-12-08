@@ -1,0 +1,44 @@
+name: 功能建议
+description: 希望增加、改进或去掉某个功能
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先描述你遇到的场景，而不是直接给方案。
+        场景说清楚了，实现方式往往和最初想的不一样。
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你遇到的场景
+      description: 在什么情况下用着不顺手，卡在哪一步
+      placeholder: 例如游戏切到无边框窗口后框选坐标会偏
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望的方案
+      placeholder: 有想法就写，没有可以留空
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代做法
+      description: 现在你是怎么绕过这个问题的
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 这个改动会影响哪些部分
+      multiple: true
+      options:
+        - 界面
+        - 识别引擎
+        - 截图与框选
+        - 快捷键
+        - 打包与发布
+        - 文档
