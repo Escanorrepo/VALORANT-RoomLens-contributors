@@ -664,6 +664,12 @@ class MainWindow:
             text="作者：Escanorrepo    github.com/Escanorrepo/VALORANT-RoomLens-contributors",
             font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED, justify="left", anchor="w",
         ).pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(
+            head,
+            text="本项目目前完全免费开源，禁止任何形式的盗卖、转售或付费代下载牟利；若你是花钱买到的，说明你被骗了。",
+            font=ctk.CTkFont(FONT_UI, 14, "bold"), text_color=DANGER,
+            justify="left", anchor="w",
+        ).pack(anchor="w", pady=(4, 0))
 
         card = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
         card.grid(row=1, column=0, sticky="nsew")
@@ -681,14 +687,6 @@ class MainWindow:
         box.pack(fill="both", expand=True, padx=20, pady=(10, 16))
         box.insert("1.0", _dis.DISCLAIMER_TEXT if _dis else "免责声明文本不可用")
         box.configure(state="disabled")
-
-        info = ctk.CTkFrame(wrap, fg_color="transparent")
-        info.grid(row=2, column=0, sticky="ew", pady=(10, 0))
-        ctk.CTkLabel(
-            info,
-            text="只读屏幕像素 · 不注入进程 · 不修改游戏客户端 · 无账号 · 仅可选版本检查联网",
-            font=ctk.CTkFont(FONT_UI, 14), text_color=MUTED,
-        ).pack(side="left")
 
     def _switch_page(self, index: int) -> None:
         """分段页签切换页面。"""
