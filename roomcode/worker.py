@@ -21,6 +21,7 @@ from .extractor import extract_candidates
 from .ocr_engine import get_engine
 
 DEEP_FALLBACK_EVERY = 12  # 连续这么多轮没候选，才用 Tesseract 兜底一次
+FAIL_HINT_AFTER = 2.5  # 连续没读出候选多少秒后，给一句“为什么没认出来”
 
 
 class RecognitionWorker(threading.Thread):
@@ -75,6 +76,10 @@ class RecognitionWorker(threading.Thread):
         self._last_frame_sig: bytes | None = None
         self._last_candidates: list[str] = []
         self._votes: list[list[str]] = []
+        self._last_text = ""          # 最近一轮 OCR 读到的原文（给失败诊断用）
+        self._fail_since: float | None = None
+        self._last_hint = ""
+        self._hint_at = 0.0
         self.last_loop_ms = 0.0
 
     # ---- 外部控制 ----
@@ -137,6 +142,50 @@ class RecognitionWorker(threading.Thread):
             return best
         return None
 
+    # ---- 失败诊断 ----
+    _HINT_COOLDOWN = 6.0  # 两条失败提示之间至少隔这么久，避免画面抖动时来回刷
+
+    def _note_miss(self, img) -> None:
+        """连续没读出候选时，隔一段时间给一次「为什么」的说明。
+
+        只在原因变化时发一次，且两条提示之间至少隔 6 秒，不刷屏；
+        重新命中后由 run 循环清空，下次再失败会重新计时。
+        """
+        now = time.time()
+        if self._fail_since is None:
+            self._fail_since = now
+            return
+        if now - self._fail_since < FAIL_HINT_AFTER:
+            return
+        if now - self._hint_at < self._HINT_COOLDOWN:
+            return
+        hint = self._diagnose(img)
+        if not hint or hint == self._last_hint:
+            return
+        self._last_hint = hint
+        self._hint_at = now
+        self._emit_status(hint, "warn")
+
+    def _diagnose(self, img) -> str:
+        """看这一帧到底是因为什么没认出码。"""
+        try:
+            w, h = img.size
+        except Exception:
+            return ""
+        if w < 60 or h < 22:
+            return f"区域太小（{w}×{h}），框大一点再试"
+        try:
+            from PIL import ImageStat
+
+            var = ImageStat.Stat(img.convert("L")).var[0]
+        except Exception:
+            var = -1.0
+        if 0 <= var < 10:
+            return "区域几乎是纯色，可能被别的窗口挡住，或者框错了位置"
+        if (self._last_text or "").strip():
+            return "看到文字了，但里面没有「3 字母 + 3 数字」格式的码"
+        return "区域内没看到文字，框选位置可能不对"
+
     # ---- 引擎 ----
     def _build_engines(self):
         fast = get_engine(
@@ -158,6 +207,7 @@ class RecognitionWorker(threading.Thread):
         except Exception as e:
             self._emit_status(f"OCR 异常：{e}", "error")
         cands = extract_candidates(text, fuzzy=self.fuzzy, limit=4) if text else []
+        self._last_text = text
         if cands:
             return cands
         recognize_scale = getattr(fast, "recognize_scale", None)
@@ -185,6 +235,7 @@ class RecognitionWorker(threading.Thread):
                 continue
             c2 = extract_candidates(t2, fuzzy=self.fuzzy, limit=4)
             if c2:
+                self._last_text = t2
                 return c2
         return []
 
@@ -259,6 +310,8 @@ class RecognitionWorker(threading.Thread):
                     self._miss_streak = 0
 
                 if candidates:
+                    self._fail_since = None
+                    self._last_hint = ""
                     code = candidates[0]
                     if code == self._last_code:
                         self._streak += 1
@@ -297,6 +350,7 @@ class RecognitionWorker(threading.Thread):
                     self._last_code = ""
                     self._streak = 0
                     self._vote_candidates([])
+                    self._note_miss(img)
 
                 self.last_loop_ms = (time.time() - loop_start) * 1000
                 if self.on_scan:

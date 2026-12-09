@@ -33,6 +33,7 @@ DEFAULTS = {
     "history_limit": 50,
     "check_update": True,             # 启动时检查新版本（只读请求，可关闭）
     "update_repo": "",                # "用户名/仓库名"，留空则不检查
+    "update_skip_version": "",        # 用户勾选「以后不再提示」的版本 tag，如 "v1.1.3"
     "disclaimer_accepted": False,     # 是否已确认免责声明（首次启动弹窗）
     "window_geometry": "",            # 上次关闭时的窗口位置与大小，如 "1180x820+300+120"
     "hide_from_capture": True,        # 让窗口从截屏/录屏中消失，避免把自己的界面当成房间码

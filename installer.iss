@@ -1,12 +1,12 @@
-﻿; RoomLens installer script (Inno Setup 6)
-; Build:  & "D:\InnoSetup6\ISCC.exe" installer.iss
-; Output: release\RoomLens-1.0.2-setup.exe
+; RoomLens installer script (Inno Setup 6)
+; Build:  & "D:\InnoSetup7\ISCC.exe" installer.iss
+; Output: release\RoomLens-1.1.3-setup.exe
 ;
 ; 说明：走 per-user 安装（{localappdata}\Programs\RoomLens），不需要管理员权限，
 ; 与绿色版 zip 行为一致；卸载项写在 HKCU。
 
 #define AppName "RoomLens"
-#define AppVersion "1.0.2"
+#define AppVersion "1.1.3"
 #define AppPublisher "Escanorrepo"
 #define AppURL "https://github.com/Escanorrepo/VALORANT-RoomLens-contributors"
 #define AppExe "RoomLens.exe"
@@ -22,6 +22,7 @@ AppSupportURL={#AppURL}
 AppUpdatesURL={#AppURL}/releases
 DefaultDirName={localappdata}\Programs\RoomLens
 DefaultGroupName={#AppName}
+AppMutex=RoomLensRunning
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=release
@@ -56,7 +57,7 @@ Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "立即运行 {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "立即运行 {#AppName}"; Flags: nowait postinstall
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"

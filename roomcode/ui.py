@@ -2,14 +2,11 @@
 """界面层：主窗口、屏幕区域选择器、设置窗口。"""
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import platform
-import queue
 import re
 import sys
-import threading
 import time
 import tkinter as tk
 import webbrowser
@@ -24,11 +21,12 @@ from . import winhide
 from . import __version__ as APP_VERSION
 from .tabbar import SegmentedTabBar
 from .config import APP_TITLE, Config, data_dir
+from .controller import Controller
 from .extractor import STRICT_RE
-from .hotkey import GlobalHotkeys
+from .screen import clamp_area, virtual_screen
+from .hotkey import HOTKEY_CHOICES, GlobalHotkeys, hotkey_label
 from .ocr_engine import engine_status, find_tesseract, prewarm_tesseract
-from .update import DEFAULT_REPO, check_latest
-from .worker import RecognitionWorker
+from .update import DEFAULT_REPO
 
 # 配色（白 · 极简高级）
 BG = "#F5F8FC"
@@ -61,59 +59,6 @@ ENGINE_LABELS = {
 ENGINE_KEYS_TO_LABEL = {v: k for k, v in ENGINE_LABELS.items()}
 
 # 可自定义的全局热键候选
-HOTKEY_CHOICES = [f"F{i}" for i in range(1, 13)]
-
-
-def hotkey_label(cfg: Config) -> tuple[str, str]:
-    """读取配置里的两个热键，非法值回退成 F6 / F7。"""
-    toggle = str(cfg.get("hotkey_toggle_key") or "F6").upper()
-    area = str(cfg.get("hotkey_area_key") or "F7").upper()
-    if toggle not in HOTKEY_CHOICES:
-        toggle = "F6"
-    if area not in HOTKEY_CHOICES or area == toggle:
-        area = "F7" if toggle != "F7" else "F8"
-    return toggle, area
-
-if hasattr(ctypes, "windll"):
-    _user32 = ctypes.windll.user32
-else:  # pragma: no cover
-    _user32 = None
-
-
-def virtual_screen() -> tuple[int, int, int, int]:
-    """返回虚拟桌面 (x, y, w, h)，支持多显示器。"""
-    if _user32 is None:
-        return 0, 0, 1920, 1080
-    try:
-        x = _user32.GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
-        y = _user32.GetSystemMetrics(77)   # SM_YVIRTUALSCREEN
-        w = _user32.GetSystemMetrics(78)   # SM_CXVIRTUALSCREEN
-        h = _user32.GetSystemMetrics(79)   # SM_CYVIRTUALSCREEN
-        if w <= 0 or h <= 0:
-            raise ValueError
-        return x, y, w, h
-    except Exception:
-        return 0, 0, 1920, 1080
-
-
-def clamp_area(area) -> tuple[int, int, int, int]:
-    """把监控区域夹回虚拟桌面范围。
-
-    换分辨率、拔掉副屏、远程桌面重连之后，旧的 area 会整体越界，
-    mss 每轮截图都抛异常，界面只会一直刷"截图失败"。
-    """
-    try:
-        x, y, w, h = [int(v) for v in area]
-    except Exception:
-        return 0, 0, 320, 120
-    vx, vy, vw, vh = virtual_screen()
-    x = max(vx, min(x, vx + vw - 1))
-    y = max(vy, min(y, vy + vh - 1))
-    w = max(1, min(w, vx + vw - x))
-    h = max(1, min(h, vy + vh - y))
-    return x, y, w, h
-
-
 _GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$")
 DEFAULT_W, DEFAULT_H = 1180, 820
 
@@ -623,25 +568,31 @@ class MainWindow:
         _restore_geometry(self.root, self.cfg)
         self.root.configure(fg_color=BG)
 
-        self.worker: RecognitionWorker | None = None
-        self.running = False
         self.hotkeys = GlobalHotkeys()
         self.hk_toggle, self.hk_area = hotkey_label(self.cfg)
-
-        self.code_queue: queue.Queue[str] = queue.Queue()
-        self.status_queue: queue.Queue[tuple[str, str]] = queue.Queue()
-        self.correction_queue: queue.Queue[tuple[str, str]] = queue.Queue()
-        self._preview_latest: Image.Image | None = None
-        self._last_preview_ts = 0.0
-        self._scan_cache = (0, 0.0)
         self._scan_text = ""
 
         self._build_ui()
+        self.ctrl = Controller(self.cfg, {
+            "state": self._on_ctrl_state,
+            "code": self._on_ctrl_code,
+            "correction": self._on_ctrl_correction,
+            "history": self._on_ctrl_history,
+            "status": self._handle_status,
+            "preview": self._update_preview,
+            "scan": self._on_ctrl_scan,
+            "update": self._show_update,
+            "update_found": self._on_update_found,
+            "area": self._on_ctrl_area,
+            "copied": self._on_ctrl_copied,
+            "start_failed": self._on_start_failed,
+            "hotkey_area": self.select_area,
+        })
         self._bind_events()
         self._refresh_engine_hint()
         self.root.after(200, self._refresh_preview_once)
         self._pump()
-        self._check_update_async()
+        self.ctrl.check_update_async()
         # 后台把自带的 Tesseract 解压好，别让第一次命中承担 1~3 秒的解压
         try:
             prewarm_tesseract()
@@ -658,6 +609,17 @@ class MainWindow:
         # 等窗口映射完成再设：hwnd 到首帧事件循环之后才稳定
         self._capture_hide_ok = False
         self.root.after(60, self._apply_capture_hide)
+
+    # ------------------------------------------------------------------ 状态
+    @property
+    def running(self) -> bool:
+        ctrl = getattr(self, "ctrl", None)
+        return bool(ctrl.running) if ctrl else False
+
+    @property
+    def last_code(self) -> str:
+        ctrl = getattr(self, "ctrl", None)
+        return ctrl.last_code if ctrl else ""
 
     def _apply_capture_hide(self, notify: bool = False) -> bool:
         """按配置设置「窗口对截屏不可见」，返回是否达成了期望状态。"""
@@ -908,7 +870,7 @@ class MainWindow:
         ).pack(anchor="w", pady=(2, 0))
         ctk.CTkLabel(
             head,
-            text="本项目目前完全免费开源，禁止任何形式的盗卖、转售或付费代下载牟利；若你是花钱买到的，说明你被骗了。",
+            text="本项目目前完全免费开源，禁止任何形式的盗卖、转售或付费代下载牟利。",
             font=ctk.CTkFont(FONT_UI, 14, "bold"), text_color=DANGER,
             justify="left", anchor="w",
         ).pack(anchor="w", pady=(4, 0))
@@ -1008,58 +970,13 @@ class MainWindow:
 
     def _on_hotkey(self, action: str) -> None:
         if action == "toggle":
-            self.status_queue.put(("__toggle__", "hotkey"))
+            self.ctrl.status_queue.put(("__toggle__", "hotkey"))
         elif action == "area":
-            self.status_queue.put(("__area__", "hotkey"))
+            self.ctrl.status_queue.put(("__area__", "hotkey"))
 
     def _pump(self) -> None:
-        try:
-            while True:
-                code = self.code_queue.get_nowait()
-                self._handle_code(code)
-        except queue.Empty:
-            pass
-        try:
-            while True:
-                old, new = self.correction_queue.get_nowait()
-                self._handle_correction(old, new)
-        except queue.Empty:
-            pass
-        try:
-            while True:
-                msg, level = self.status_queue.get_nowait()
-                if msg == "__toggle__":
-                    self.toggle_running()
-                    continue
-                if msg == "__area__":
-                    self.select_area()
-                    continue
-                if msg.startswith("__update__"):
-                    self._show_update(msg[len("__update__"):], level)
-                    continue
-                self._handle_status(msg, level)
-        except queue.Empty:
-            pass
-
-        # 预览刷新：只取最新一帧，并限速 5fps。每 80ms 重建一次 CTkImage
-        # 既浪费 CPU，也让 Tk 事件队列变长。
-        now = time.time()
-        if self._preview_latest is not None and now - self._last_preview_ts >= 0.2:
-            frame = self._preview_latest
-            self._preview_latest = None
-            self._last_preview_ts = now
-            try:
-                self._update_preview(frame)
-            except Exception:
-                pass
-
-        # 扫描计数
-        count, cost = self._scan_cache
-        if self.running:
-            text = f"扫描 {count} 次 · 单轮 {int(cost)} ms"
-            if text != self._scan_text:
-                self._scan_text = text
-                self.scan_label.configure(text=text)
+        # 业务事件全部由 controller 处理，界面只收回调
+        self.ctrl.pump(0.2)
 
         # 运行中 80ms 刷新一次；空闲时降到 250ms，减少无谓的唤醒
         self.root.after(80 if self.running else 250, self._pump)
@@ -1067,22 +984,7 @@ class MainWindow:
     # ------------------------------------------------------------------ 更新
     def _check_update_async(self) -> None:
         """启动时后台查一次最新版本；失败静默，不阻塞界面。"""
-        if not self.cfg.get("check_update"):
-            return
-        repo = str(self.cfg.get("update_repo") or DEFAULT_REPO or "").strip()
-        if "/" not in repo:
-            return
-
-        def _run() -> None:
-            result = check_latest(repo)
-            if result:
-                version, page = result
-                self.status_queue.put((f"__update__{version}", page))
-
-        try:
-            threading.Thread(target=_run, daemon=True, name="UpdateCheck").start()
-        except Exception:
-            pass
+        self.ctrl.check_update_async()
 
     def _show_update(self, version: str, page: str) -> None:
         self._update_page = page
@@ -1099,12 +1001,23 @@ class MainWindow:
             except Exception:
                 pass
 
+    def _on_update_found(self, info: dict) -> None:
+        """Tk 回退界面：不弹下载窗，只在顶栏挂提示，点开就是发布页。"""
+        if info.get("error") or not info.get("newer"):
+            return
+        skip = str(self.cfg.get("update_skip_version") or "")
+        if not info.get("manual") and skip == str(info.get("tag") or ""):
+            return
+        self._show_update(str(info.get("version") or ""), str(info.get("page") or ""))
+
     def _handle_status(self, message: str, level: str) -> None:
         try:
             if level == "error":
                 self.result_hint.configure(text=message, text_color=DANGER)
             elif level == "ok":
                 self.result_hint.configure(text=message, text_color=OK)
+            elif level == "warn":
+                self.result_hint.configure(text=message, text_color=WARN)
             elif level == "idle":
                 if not self.running:
                     self.result_hint.configure(text=message, text_color=MUTED)
@@ -1113,57 +1026,57 @@ class MainWindow:
         except Exception:
             pass
 
-    def _handle_code(self, code: str) -> None:
+    def _on_ctrl_code(self, code: str, copied: bool, at: str) -> None:
+        """controller 识别到新码。复制和历史由核心层处理，这里只显示。"""
         self.code_label.configure(text=code, text_color=OK)
-        self.last_code = code
         self.copy_btn.configure(state="normal")
-        self._add_history(code)
-        auto_copy = bool(self.cfg.get("auto_copy"))
-        if auto_copy:
-            ok = clipboard.copy_text(code)
+        if self.cfg.get("auto_copy"):
             self.result_hint.configure(
-                text=f"已复制到剪贴板（{time.strftime('%H:%M:%S')}）" if ok else "识别成功，但复制失败",
-                text_color=OK if ok else WARN,
+                text=f"已复制到剪贴板（{at}）" if copied else "识别成功，但复制失败",
+                text_color=OK if copied else WARN,
             )
         else:
-            self.result_hint.configure(text=f"识别成功（{time.strftime('%H:%M:%S')}）", text_color=OK)
-        if self.cfg.get("play_sound"):
-            clipboard.beep(True)
+            self.result_hint.configure(text=f"识别成功（{at}）", text_color=OK)
 
-    def _handle_correction(self, old: str, new: str) -> None:
-        """复核发现更准确的码：如果界面上还是旧码，就更正并重新复制。"""
-        try:
-            if getattr(self, "last_code", "") != old:
-                return
-            old_row = None
-            self.code_label.configure(text=new, text_color=OK)
-            self.last_code = new
-            if self.cfg.get("auto_copy"):
-                clipboard.copy_text(new)
-            self.result_hint.configure(text=f"复核修正为 {new}（已重新复制）", text_color=WARN)
-            if self.cfg.get("play_sound"):
-                clipboard.beep(True)
-            # 历史里把旧码替换成新码
-            for child in self.history_frame.winfo_children():
+    def _on_ctrl_correction(self, old: str, new: str) -> None:
+        """复核发现更准确的码：大字改成新码，历史由 history 回调统一重绘。"""
+        self.code_label.configure(text=new, text_color=OK)
+        self.result_hint.configure(text=f"复核修正为 {new}（已重新复制）", text_color=WARN)
+
+    def _on_ctrl_history(self, rows) -> None:
+        """核心层历史变化。多数情况是追加一条：只加行，避免整表重绘。"""
+        cache = getattr(self, "_hist_cache", None)
+        if cache is not None and len(rows) == len(cache) + 1 and rows[: len(cache)] == cache:
+            self._hist_cache = rows
+            try:
+                self.history_empty.pack_forget()
+            except Exception:
+                pass
+            self._history_row(*rows[-1])
+            return
+
+        self._hist_cache = rows
+        for c in self.history_frame.winfo_children():
+            if c is not self.history_empty:
                 try:
-                    for sub in child.winfo_children():
-                        if isinstance(sub, ctk.CTkLabel) and getattr(sub, "cget", None) and sub.cget("text") == old:
-                            sub.configure(text=new, text_color=TEXT)
-                            return
+                    c.destroy()
                 except Exception:
-                    continue
-        except Exception:
-            pass
-
-    def _add_history(self, code: str) -> None:
+                    pass
+        if not rows:
+            self.history_empty.pack(pady=40)
+            return
         try:
             self.history_empty.pack_forget()
         except Exception:
             pass
+        for at, code in rows:
+            self._history_row(at, code)
+
+    def _history_row(self, at: str, code: str) -> None:
         row = ctk.CTkFrame(self.history_frame, fg_color=CARD_2, corner_radius=12)
         row.pack(fill="x", pady=4, padx=2)
         ctk.CTkLabel(
-            row, text=time.strftime("%H:%M:%S"), font=ctk.CTkFont(FONT_MONO, 15), text_color=MUTED, width=70,
+            row, text=at, font=ctk.CTkFont(FONT_MONO, 15), text_color=MUTED, width=70,
         ).pack(side="left", padx=(12, 6), pady=8)
         ctk.CTkLabel(
             row, text=code, font=ctk.CTkFont(FONT_MONO, 19, "bold"), text_color=TEXT,
@@ -1174,29 +1087,14 @@ class MainWindow:
             font=ctk.CTkFont(FONT_UI, 15), command=lambda c=code: self._copy_code(c),
         ).pack(side="right", padx=10)
 
-        # 限制历史条数：一次收集、从最旧的开始批量删，避免循环里反复重取子控件
-        limit = max(1, int(self.cfg.get("history_limit") or 50))
-        rows = [c for c in self.history_frame.winfo_children() if c is not self.history_empty]
-        for c in rows[: max(0, len(rows) - limit)]:
-            try:
-                c.destroy()
-            except Exception:
-                pass
-
     def clear_history(self) -> None:
-        for c in self.history_frame.winfo_children():
-            if c is not self.history_empty:
-                c.destroy()
-        self.history_empty.pack(pady=40)
+        self.ctrl.clear_history()
 
     def _copy_code(self, code: str) -> None:
-        if clipboard.copy_text(code):
-            self.result_hint.configure(text=f"已复制 {code}", text_color=OK)
+        self.ctrl.copy_code(code)
 
     def copy_last(self) -> None:
-        code = getattr(self, "last_code", "")
-        if code:
-            self._copy_code(code)
+        self.ctrl.copy_last()
 
     # ------------------------------------------------------------------ 区域
     def _area_text(self) -> str:
@@ -1241,12 +1139,9 @@ class MainWindow:
         except Exception:
             pass
         if area:
-            self.cfg.set("area", list(area))
-            self.area_label.configure(text=self._area_text())
+            self.ctrl.set_area(area)
             self._handle_status("监控区域已更新", "ok")
             self._refresh_preview_once()
-            if self.running:
-                self._restart_worker()
 
     # ------------------------------------------------------------------ 运行
     def _on_interval(self, value) -> None:
@@ -1255,68 +1150,51 @@ class MainWindow:
         self.interval_show.configure(text=f"{v} ms")
 
     def toggle_running(self) -> None:
-        if self.running:
-            self.stop_running()
-        else:
-            self.start_running()
+        self.ctrl.toggle()
 
     def start_running(self) -> None:
-        if self.running:
-            return
-        ok, desc = engine_status(self.cfg.get("engine"), self.cfg.get("tesseract_path") or "")
+        ok, reason = self.ctrl.start()
         if not ok:
-            messagebox.showwarning("引擎不可用", desc)
+            messagebox.showwarning("引擎不可用", reason)
             self.open_settings()
-            return
 
-        # 启动前把区域夹回屏幕内（改过分辨率 / 拔过副屏时很有用）
-        fixed = clamp_area(self.cfg.area)
-        if tuple(fixed) != tuple(self.cfg.area):
-            self.cfg.set("area", list(fixed))
-            try:
-                self.area_label.configure(text=self._area_text())
-            except Exception:
-                pass
-            self._handle_status("监控区域超出屏幕，已自动修正", "warn")
-
-        self.cfg.save()
-        self.running = True
-        self.main_btn.configure(text=f"停止识别  {self.hk_toggle}", fg_color=DANGER, hover_color="#B91C1C")
-        self.status_pill.configure(text="●  识别中", text_color=WARN)
-        self.result_hint.configure(text="正在扫描监控区域…", text_color=MUTED)
-        self._start_worker()
-
-    def _start_worker(self) -> None:
-        engine_name = self.cfg.get("engine")
-        scale = 3 if engine_name == "winocr" else int(self.cfg.get("scale"))
-        self.worker = RecognitionWorker(
-            area=self.cfg.area,
-            engine_name=engine_name,
-            interval_ms=int(self.cfg.get("interval_ms")),
-            scale=scale,
-            multi=bool(self.cfg.get("preprocess")),
-            fuzzy=bool(self.cfg.get("fuzzy_mode")),
-            confirm_frames=int(self.cfg.get("confirm_frames") or 1),
-            auto_stop_after=int(self.cfg.get("auto_stop_after") or 0),
-            verify=bool(self.cfg.get("verify_enabled")),
-            tesseract_path=self.cfg.get("tesseract_path") or "",
-            on_code=lambda c: self.code_queue.put(c),
-            on_correction=lambda o, n: self.correction_queue.put((o, n)),
-            on_status=lambda m, l: self.status_queue.put((m, l)),
-            on_scan=self._on_scan_threadsafe,
-            on_preview=self._on_preview_threadsafe,
-        )
-        self.worker.start()
+    def stop_running(self, silent: bool = False) -> None:
+        self.ctrl.stop(silent=silent)
 
     def _restart_worker(self) -> None:
-        self.stop_running(silent=True)
-        self.start_running()
+        self.ctrl.restart()
 
-    def _on_scan_threadsafe(self, count: int, cost: float) -> None:
-        self._scan_cache = (count, cost)
+    def _on_ctrl_state(self, running: bool) -> None:
+        """核心层启停状态变化：只更新按钮和状态条。"""
+        if running:
+            self.main_btn.configure(text=f"停止识别  {self.hk_toggle}", fg_color=DANGER, hover_color="#B91C1C")
+            self.status_pill.configure(text="●  识别中", text_color=WARN)
+            self.result_hint.configure(text="正在扫描监控区域…", text_color=MUTED)
+        else:
+            self.main_btn.configure(text=f"开始识别  {self.hk_toggle}", fg_color=ACCENT, hover_color=ACCENT_HOVER)
+            self.status_pill.configure(text="●  就绪", text_color=OK)
+            self.result_hint.configure(text="已停止识别", text_color=MUTED)
 
-    def _on_preview_threadsafe(self, img) -> None:
-        self._preview_latest = img
+    def _on_ctrl_scan(self, count: int, cost: float) -> None:
+        if not self.running:
+            return
+        text = f"扫描 {count} 次 · 单轮 {int(cost)} ms"
+        if text != self._scan_text:
+            self._scan_text = text
+            self.scan_label.configure(text=text)
+
+    def _on_ctrl_area(self, area) -> None:
+        try:
+            self.area_label.configure(text=self._area_text())
+        except Exception:
+            pass
+
+    def _on_ctrl_copied(self, code: str) -> None:
+        self.result_hint.configure(text=f"已复制 {code}", text_color=OK)
+
+    def _on_start_failed(self, reason: str) -> None:
+        messagebox.showwarning("引擎不可用", reason)
+        self.open_settings()
 
     def _update_preview(self, img: Image.Image) -> None:
         try:
@@ -1333,27 +1211,7 @@ class MainWindow:
 
     def _refresh_preview_once(self) -> None:
         """框选或启动后立即截一张预览，不必等识别循环。"""
-        try:
-            from .capture import ScreenCapture
-
-            cap = ScreenCapture()
-            try:
-                img = cap.grab(self.cfg.area)
-            finally:
-                cap.close()
-            self._update_preview(img)
-        except Exception:
-            pass
-
-    def stop_running(self, silent: bool = False) -> None:
-        self.running = False
-        if self.worker:
-            self.worker.stop()
-            self.worker = None
-        self.main_btn.configure(text=f"开始识别  {self.hk_toggle}", fg_color=ACCENT, hover_color=ACCENT_HOVER)
-        self.status_pill.configure(text="●  就绪", text_color=OK)
-        if not silent:
-            self.result_hint.configure(text="已停止识别", text_color=MUTED)
+        self.ctrl.grab_once()
 
     # ------------------------------------------------------------------ 设置
     def _refresh_engine_hint(self) -> None:
@@ -1410,8 +1268,7 @@ class MainWindow:
             pass
 
         self._bind_hotkey_only()
-        if self.running:
-            self._restart_worker()
+        self.ctrl.apply_settings()
         self._handle_status("设置已保存", "ok")
         self._apply_capture_hide(notify=True)
 

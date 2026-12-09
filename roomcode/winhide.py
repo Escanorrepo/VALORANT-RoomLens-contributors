@@ -35,13 +35,17 @@ def supported() -> bool:
 def top_hwnd(widget) -> int:
     """取顶层窗口句柄。
 
-    tkinter 的 winfo_id() 在 Windows 上可能返回 Tk 的子窗口，
-    而 SetWindowDisplayAffinity 只对顶层窗口有效，所以先往上找根窗口。
+    tkinter 的 winfo_id() 在 Windows 上可能返回 Tk 的子窗口，Qt 的 winId()
+    也可能不是根窗口，而 SetWindowDisplayAffinity 只对顶层窗口有效，所以先往上找。
+    参数既可以是 tkinter 控件，也可以直接是 HWND 整数。
     """
-    try:
-        hwnd = int(widget.winfo_id())
-    except Exception:
-        return 0
+    if isinstance(widget, int):
+        hwnd = widget
+    else:
+        try:
+            hwnd = int(widget.winfo_id())
+        except Exception:
+            return 0
     if not hwnd:
         return 0
     try:

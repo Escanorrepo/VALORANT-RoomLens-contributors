@@ -150,6 +150,29 @@ def main() -> int:
     if "--selftest" not in sys.argv and not acquire_single_instance():
         return 0
 
+    selftest = "--selftest" in sys.argv
+
+    # 升级互斥体：安装器的 AppMutex 靠它识别并关掉旧实例
+    try:
+        from roomcode.winmutex import hold as hold_update_mutex
+
+        hold_update_mutex()
+    except Exception:
+        pass
+
+    if "--tk" not in sys.argv:
+        try:
+            from roomcode.ui_qt import run as run_qt
+
+            cfg = apply_config_env()
+            run_qt(cfg, skip_disclaimer=selftest, auto_close_ms=1500 if selftest else 0)
+            return 0
+        except ImportError:
+            # 没装 PySide6 就回退到 Tk 界面，程序仍然可用
+            pass
+        except Exception:
+            traceback.print_exc()
+
     try:
         from roomcode.ui import MainWindow
     except Exception:
@@ -161,8 +184,8 @@ def main() -> int:
         return 1
 
     cfg = apply_config_env()
-    window = MainWindow(cfg, skip_disclaimer=("--selftest" in sys.argv))
-    if "--selftest" in sys.argv:
+    window = MainWindow(cfg, skip_disclaimer=selftest)
+    if selftest:
         window.root.after(1500, window.root.destroy)
         window.root.after(300, lambda: print("SELFTEST OK"))
     window.run()

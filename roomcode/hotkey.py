@@ -14,6 +14,19 @@ VK_MAP = {
     "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
 }
 
+HOTKEY_CHOICES = [f"F{i}" for i in range(1, 13)]
+
+
+def hotkey_label(cfg) -> tuple[str, str]:
+    """读取配置里的两个热键，非法值回退成 F6 / F7。"""
+    toggle = str(cfg.get("hotkey_toggle_key") or "F6").upper()
+    area = str(cfg.get("hotkey_area_key") or "F7").upper()
+    if toggle not in HOTKEY_CHOICES:
+        toggle = "F6"
+    if area not in HOTKEY_CHOICES or area == toggle:
+        area = "F7" if toggle != "F7" else "F8"
+    return toggle, area
+
 
 class GlobalHotkeys:
     """在独立线程注册并监听全局热键；回调在热键线程触发。"""

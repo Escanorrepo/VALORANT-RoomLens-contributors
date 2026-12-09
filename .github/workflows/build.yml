@@ -67,6 +67,24 @@ jobs:
           Get-Item "RoomLens-$ver-win64.zip" | Select-Object Name, Length
           Get-FileHash "RoomLens-$ver-win64.zip" -Algorithm SHA256
 
+      - name: Install Inno Setup
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer (auto-update asset)
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          if (-not $ver) { $ver = "dev" }
+          (Get-Content installer.iss -Raw) -replace '#define AppVersion "[^"]+"', ('#define AppVersion "' + $ver + '"') | Set-Content installer.iss -NoNewline -Encoding UTF8
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+          $setup = "release\RoomLens-$ver-setup.exe"
+          if (-not (Test-Path $setup)) { throw "installer not found" }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  RoomLens-$ver-setup.exe" | Set-Content "$setup.sha256" -Encoding ASCII
+          Get-Item $setup | Select-Object Name, Length
+
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
@@ -78,7 +96,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: RoomLens-*-win64.zip
+          files: |
+            RoomLens-*-win64.zip
+            release/RoomLens-*-setup.exe
+            release/RoomLens-*-setup.exe.sha256
           generate_release_notes: true
           draft: false
           prerelease: false
