@@ -50,6 +50,7 @@ $pyArgs = @(
     "--noconfirm", "--onedir", "--windowed",
     "--name", "RoomLens",
     "--icon", "assets\icon.ico",
+    "--add-data", "assets\icon.ico;assets",
     "--collect-all", "winrt",
     "--collect-submodules", "roomcode",
     "--exclude-module", "rapidocr_onnxruntime",

@@ -565,6 +565,14 @@ class MainWindow:
         self.root = ctk.CTk()
         self.root.title(APP_TITLE)
         self.root.minsize(1100, 760)
+        try:
+            from .assets import icon_file
+
+            icon = icon_file()
+            if icon and icon.lower().endswith(".ico"):
+                self.root.iconbitmap(default=icon)
+        except Exception:
+            pass
         _restore_geometry(self.root, self.cfg)
         self.root.configure(fg_color=BG)
 

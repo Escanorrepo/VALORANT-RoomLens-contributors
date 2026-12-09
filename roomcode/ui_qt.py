@@ -34,6 +34,7 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QGuiApplication,
+    QIcon,
     QImage,
     QKeySequence,
     QPainter,
@@ -70,6 +71,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__ as APP_VERSION
 from . import clipboard, winhide
+from .assets import icon_file
 from .config import APP_TITLE, Config, data_dir
 from .controller import Controller
 from .extractor import STRICT_RE
@@ -1945,6 +1947,9 @@ def run(cfg: Config | None = None, skip_disclaimer: bool = False,
     )
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
+    icon_path = icon_file()
+    if icon_path:
+        app.setWindowIcon(QIcon(icon_path))
     win = QtMainWindow(cfg, skip_disclaimer=skip_disclaimer)
     win.show()
     if win._need_disclaimer:
