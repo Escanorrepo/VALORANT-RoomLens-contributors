@@ -54,12 +54,16 @@
 
 ## 快速开始
 
-### 方式一：下载免安装包
+### 方式一：安装包（推荐）
 
-从 Releases 下载 `RoomLens-1.0.0-win64.zip`，解压后双击 `RoomLens.exe`。
+从 Releases 下载 `RoomLens-1.0.1-setup.exe`，双击按向导安装。装到当前用户目录（`%LOCALAPPDATA%\Programs\RoomLens`），不需要管理员权限，自带开始菜单与卸载项；安装向导会先显示免责声明。
+
+### 方式二：免安装包
+
+从 Releases 下载 `RoomLens-1.0.1-win64.zip`，解压后双击 `RoomLens.exe`。
 `_internal` 目录必须与 exe 放在一起。
 
-### 方式二：从源码运行
+### 方式三：从源码运行
 
 ```powershell
 git clone https://github.com/Escanorrepo/VALORANT-RoomLens-contributors.git
@@ -72,7 +76,7 @@ python app.py
 
 仓库自带 `tools/Tesseract-OCR.zip`（约 31 MB）。克隆下来即可完全离线使用：首次触发复核时自动解压到 `%APPDATA%\RoomCodeReader\engine\`，只解压一次（约 1 秒），之后直接命中。
 
-### 方式三：自己打包
+### 方式四：自己打包
 
 ```powershell
 .\build.ps1
