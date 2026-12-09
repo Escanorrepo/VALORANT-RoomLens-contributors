@@ -32,6 +32,22 @@
 
 ---
 
+## 界面预览
+
+<p align="left">
+  <img src="docs/screenshots/main.png" width="880" alt="RoomLens 主界面">
+</p>
+
+左边框一小块屏幕区域，右边是识别结果和本次运行的历史记录。命中即写入剪贴板，右下角是实时扫描节奏（上图这一轮扫描 3 次、单轮 3 ms）。
+
+<p align="left">
+  <img src="docs/screenshots/settings.png" width="880" alt="RoomLens 更多设置">
+</p>
+
+「更多设置」按识别引擎、快捷键、使用行为、高级、排障五组排列，所有配置只保存在本机，改完即时生效。
+
+---
+
 ## 特性
 
 - **快**：单轮 15~40 ms，一秒扫 10~20 次，从出现到进剪贴板约 0.1~0.2 秒
