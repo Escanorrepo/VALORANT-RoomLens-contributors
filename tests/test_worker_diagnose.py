@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import unittest
 
-import numpy as np
 from PIL import Image
 
 from roomcode.worker import RecognitionWorker
@@ -15,8 +14,8 @@ def make_worker() -> RecognitionWorker:
 
 
 def noisy(w: int, h: int) -> Image.Image:
-    arr = np.random.randint(0, 255, (h, w, 3), dtype=np.uint8)
-    return Image.fromarray(arr, "RGB")
+    """随机噪声图：用 PIL 自带生成器，避免测试额外依赖 numpy。"""
+    return Image.effect_noise((w, h), 90).convert("RGB")
 
 
 class TestDiagnose(unittest.TestCase):
