@@ -80,11 +80,11 @@
 
 ### 方式一：安装包（推荐）
 
-从 Releases 下载 `RoomLens-1.1.8-setup.exe`，双击按向导安装。装到当前用户目录（`%LOCALAPPDATA%\Programs\RoomLens`），不需要管理员权限，自带开始菜单与卸载项；安装向导会先显示免责声明。
+从 Releases 下载 `RoomLens-1.1.9-setup.exe`，双击按向导安装。装到当前用户目录（`%LOCALAPPDATA%\Programs\RoomLens`），不需要管理员权限，自带开始菜单与卸载项；安装向导会先显示免责声明。
 
 ### 方式二：免安装包
 
-从 Releases 下载 `RoomLens-1.1.8-win64.zip`，解压后双击 `RoomLens.exe`。
+从 Releases 下载 `RoomLens-1.1.9-win64.zip`，解压后双击 `RoomLens.exe`。
 `_internal` 目录必须与 exe 放在一起。
 
 ### 方式三：从源码运行
@@ -223,4 +223,5 @@ RoomLens/
 ## License
 
 [MIT](LICENSE)
+
 

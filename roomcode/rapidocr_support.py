@@ -15,7 +15,10 @@ import zipfile
 
 ASSET = "RapidOCR-pack.zip"
 REPO = "Escanorrepo/VALORANT-RoomLens-contributors"
-URL = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
+GITHUB_URL = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
+# 国内直连 GitHub 大文件经常卡住，走 CDN 主源，GitHub 作兜底
+CDN_URL = "https://aka.doubaocdn.com/s/zEFoU7ArCA"
+URLS = [CDN_URL, GITHUB_URL]
 APPROX_MB = 90
 
 
@@ -45,12 +48,9 @@ def available() -> bool:
         return False
 
 
-def download(on_progress=None) -> str:
-    """下载组件包，返回本地 zip 路径；on_progress(已下载字节, 总字节)。"""
-    tmp = tempfile.mkdtemp(prefix="roomlens-rapid-")
-    dst = os.path.join(tmp, ASSET)
-    req = urllib.request.Request(URL, headers={"User-Agent": "RoomLens"})
-    with urllib.request.urlopen(req, timeout=30) as resp, open(dst, "wb") as fh:
+def _fetch(url: str, dst: str, on_progress=None) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "RoomLens"})
+    with urllib.request.urlopen(req, timeout=45) as resp, open(dst, "wb") as fh:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
         while True:
@@ -61,9 +61,23 @@ def download(on_progress=None) -> str:
             done += len(chunk)
             if on_progress:
                 on_progress(done, total)
-    if not os.path.isfile(dst) or os.path.getsize(dst) < 1024 * 1024:
-        raise RuntimeError("下载的组件包不完整，请重试")
-    return dst
+
+
+def download(on_progress=None) -> str:
+    """按顺序尝试多个源，返回本地 zip 路径；on_progress(已下载字节, 总字节)。"""
+    last_error: Exception | None = None
+    for url in URLS:
+        tmp = tempfile.mkdtemp(prefix="roomlens-rapid-")
+        dst = os.path.join(tmp, ASSET)
+        try:
+            _fetch(url, dst, on_progress)
+            if not os.path.isfile(dst) or os.path.getsize(dst) < 1024 * 1024:
+                raise RuntimeError("下载的组件包不完整")
+            return dst
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            shutil.rmtree(tmp, ignore_errors=True)
+    raise RuntimeError(f"下载失败：{last_error}")
 
 
 def install(zip_path: str) -> None:
