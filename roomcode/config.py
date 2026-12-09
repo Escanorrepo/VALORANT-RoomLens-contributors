@@ -35,6 +35,7 @@ DEFAULTS = {
     "update_repo": "",                # "用户名/仓库名"，留空则不检查
     "disclaimer_accepted": False,     # 是否已确认免责声明（首次启动弹窗）
     "window_geometry": "",            # 上次关闭时的窗口位置与大小，如 "1180x820+300+120"
+    "hide_from_capture": True,        # 让窗口从截屏/录屏中消失，避免把自己的界面当成房间码
 }
 
 

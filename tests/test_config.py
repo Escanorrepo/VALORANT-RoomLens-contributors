@@ -22,9 +22,12 @@ class TestConfig(unittest.TestCase):
         for key in (
             "area", "engine", "interval_ms", "auto_copy", "play_sound",
             "confirm_frames", "verify_enabled", "fuzzy_mode",
-            "disclaimer_accepted", "window_geometry",
+            "disclaimer_accepted", "window_geometry", "hide_from_capture",
         ):
             self.assertIn(key, DEFAULTS)
+
+    def test_hide_from_capture_defaults_on(self):
+        self.assertIs(Config(self.path).get("hide_from_capture"), True)
 
     def test_set_get_roundtrip_persists(self):
         cfg = Config(self.path)

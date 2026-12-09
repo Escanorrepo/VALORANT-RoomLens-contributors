@@ -20,6 +20,7 @@ import customtkinter as ctk
 from PIL import Image
 
 from . import clipboard
+from . import winhide
 from . import __version__ as APP_VERSION
 from .tabbar import SegmentedTabBar
 from .config import APP_TITLE, Config, data_dir
@@ -343,6 +344,25 @@ class SettingsPanel(ctk.CTkFrame):
         self.var_sound = tk.BooleanVar(value=bool(cfg.get("play_sound")))
         self._switch(g3, "命中提示音", "发出一声短提示音", self.var_sound)
 
+        self.var_capture = tk.BooleanVar(value=bool(cfg.get("hide_from_capture", True)))
+        self.sw_capture = self._switch(
+            g3, "对截图 / 录屏隐藏本窗口",
+            "开启后本窗口不会被截屏拍到，避免把自己的界面认成房间码；代价是系统截图、录屏、直播里也看不到它，要录演示时关掉即可。",
+            self.var_capture,
+            wraplength=700,
+        )
+        if not winhide.supported():
+            self.var_capture.set(False)
+            try:
+                self.sw_capture.configure(state="disabled")
+            except Exception:
+                pass
+            ctk.CTkLabel(
+                g3,
+                text="当前系统不支持这一项（需要 Windows 10 2004 及以上），已自动关闭。",
+                font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED, wraplength=470, justify="left",
+            ).pack(anchor="w", pady=(2, 0))
+
         self.var_update = tk.BooleanVar(value=bool(cfg.get("check_update")))
         self._switch(g3, "启动时检查新版本", "只向 GitHub 发一个只读请求，不收集任何信息；不需要可以关掉", self.var_update)
 
@@ -441,6 +461,10 @@ class SettingsPanel(ctk.CTkFrame):
             pass
         lines.append(f"监控区域：{self.cfg.area}")
         lines.append(f"扫描间隔：{self.cfg.get('interval_ms')} ms")
+        try:
+            lines.append(f"窗口隐藏：{winhide.state_text(self.top)}")
+        except Exception:
+            pass
         lines.append(f"配置目录：{data_dir()}")
         try:
             cfg_tail = json.dumps(self.cfg.data, ensure_ascii=False)[:600]
@@ -512,17 +536,22 @@ class SettingsPanel(ctk.CTkFrame):
         holder.pack()
         return value_label, slider
 
-    def _switch(self, parent, title: str, desc: str, var):
+    def _switch(self, parent, title: str, desc: str, var, wraplength: int = 0):
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.pack(fill="x", padx=12, pady=(12, 0))
         left = ctk.CTkFrame(frame, fg_color="transparent")
         left.pack(side="left", fill="x", expand=True)
         ctk.CTkLabel(left, text=title, font=ctk.CTkFont(FONT_UI, 17), text_color=TEXT).pack(anchor="w")
-        ctk.CTkLabel(left, text=desc, font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED).pack(anchor="w")
-        ctk.CTkSwitch(
+        ctk.CTkLabel(
+            left, text=desc, font=ctk.CTkFont(FONT_UI, 15), text_color=MUTED,
+            wraplength=wraplength, justify="left",
+        ).pack(anchor="w")
+        sw = ctk.CTkSwitch(
             frame, text="", variable=var, width=44, switch_width=44, switch_height=22,
             progress_color=ACCENT, button_color=ACCENT, fg_color=BORDER,
-        ).pack(side="right")
+        )
+        sw.pack(side="right")
+        return sw
 
     def _browse_tesseract(self) -> None:
         path = filedialog.askopenfilename(
@@ -542,6 +571,7 @@ class SettingsPanel(ctk.CTkFrame):
         cfg.set("fuzzy_mode", bool(self.var_fuzzy.get()))
         cfg.set("auto_copy", bool(self.var_copy.get()))
         cfg.set("play_sound", bool(self.var_sound.get()))
+        cfg.set("hide_from_capture", bool(self.var_capture.get()))
         cfg.set("hotkey_toggle", bool(self.var_hotkey.get()))
         toggle_key = str(self.hk_toggle_var.get()).upper()
         area_key = str(self.hk_area_var.get()).upper()
@@ -624,6 +654,28 @@ class MainWindow:
         )
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        # 等窗口映射完成再设：hwnd 到首帧事件循环之后才稳定
+        self._capture_hide_ok = False
+        self.root.after(60, self._apply_capture_hide)
+
+    def _apply_capture_hide(self, notify: bool = False) -> bool:
+        """按配置设置「窗口对截屏不可见」，返回是否达成了期望状态。"""
+        want = bool(self.cfg.get("hide_from_capture", True))
+        if want and not winhide.supported():
+            want = False
+        ok = winhide.set_hidden(self.root, want)
+        self._capture_hide_ok = ok
+        if notify and want and not ok:
+            try:
+                messagebox.showwarning(
+                    APP_TITLE,
+                    "窗口隐藏没有设置成功。\n\n这一项需要 Windows 10 2004 及以上；"
+                    "请确认系统版本，或在设置里把它关掉。",
+                )
+            except Exception:
+                pass
+        return True if not want else ok
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -1361,6 +1413,7 @@ class MainWindow:
         if self.running:
             self._restart_worker()
         self._handle_status("设置已保存", "ok")
+        self._apply_capture_hide(notify=True)
 
     def _bind_hotkey_only(self) -> None:
         if self.cfg.get("hotkey_toggle"):
