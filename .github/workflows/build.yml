@@ -39,6 +39,7 @@ jobs:
             --icon assets/icon.ico `
             --add-data "assets\icon.ico;assets" `
             --version-file version_info.txt `
+            --collect-data qtawesome `
             --collect-all winrt `
             --collect-submodules roomcode `
             --add-data "tools\Tesseract-OCR.zip;tools" `

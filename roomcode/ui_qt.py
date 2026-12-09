@@ -31,15 +31,20 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QFont,
     QGuiApplication,
     QIcon,
     QImage,
     QKeySequence,
+    QLinearGradient,
     QPainter,
+    QPainterPath,
+    QPainterPathStroker,
     QPen,
     QPixmap,
+    QRadialGradient,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -70,7 +75,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__ as APP_VERSION
-from . import clipboard, winhide
+from . import clipboard, glass, winhide
 from .assets import icon_file
 from .config import APP_TITLE, Config, data_dir
 from .controller import Controller
@@ -79,139 +84,429 @@ from .hotkey import HOTKEY_CHOICES, GlobalHotkeys, hotkey_label
 from .ocr_engine import engine_status, find_tesseract, prewarm_tesseract
 from .update import DEFAULT_REPO
 
-FONT_UI = "Microsoft YaHei UI"
-FONT_EN = "Segoe UI"
+FONT_UI = "Segoe UI Variable"
+FONT_EN = "Segoe UI Variable"
 FONT_MONO = "Consolas"
+# Qt 的字体回退按列表顺序找，中文落到雅黑，拉丁字母优先用可变版 Segoe UI
+FONT_STACK = '"Segoe UI Variable", "Microsoft YaHei UI", "Segoe UI"'
 
-BG = "#F5F8FC"
-CARD = "#FFFFFF"
-BORDER = "#E5E5EA"
-TEXT = "#111827"
-MUTED = "#6B7280"
-FAINT = "#9CA3AF"
-ACCENT = "#007AFF"
-ACCENT_HOVER = "#0066CC"
-OK = "#22A552"
-OK_SOFT = "#EAF7EF"
-WARN = "#D97706"
-DANGER = "#FF3B30"
-SOFT_BG = "#F4F5F8"
+# ---------------------------------------------------------------- 主题
+# 两套配色都按「设计 token」组织，QSS 由 build_qss 统一生成，切换主题只换字典。
+# 深色参考 Adobe 系列（#1E1E1E 底 / #252526 面板 / #E6E6E6 字）和 OBS（冷灰 + 高亮蓝）。
+LIGHT = {
+    "BG": "qradialgradient(cx:0.12, cy:-0.18, radius:1.7, fx:0.12, fy:-0.18, stop:0 #FFFFFF, stop:0.28 #EAF3FF, stop:0.66 #C6DAF6, stop:1 #A6C1EA)",
+    "BG_STOPS": [
+        (0.00, (255, 255, 255)),
+        (0.28, (234, 243, 255)),
+        (0.66, (198, 218, 246)),
+        (1.00, (166, 193, 234)),
+    ],
+    "BG_CENTER": (0.12, -0.18),
+    "BG_RADIUS": 1.7,
+    "CARD": "rgba(255, 255, 255, 240)",
+    "CARD_SOLID": "#FFFFFF",
+    "BORDER": "rgba(194, 208, 232, 215)",
+    "TEXT": "#111827",
+    "MUTED": "#6B7280",
+    "FAINT": "#9CA3AF",
+    "ACCENT": "#007AFF",
+    "ACCENT_HOVER": "#0066CC",
+    "ACCENT_PRESS": "#0059B3",
+    "OK": "#22A552",
+    "OK_SOFT": "#EAF7EF",
+    "WARN": "#D97706",
+    "DANGER": "#FF3B30",
+    "SOFT_BG": "#F4F5F8",
+    "INPUT": "rgba(255, 255, 255, 245)",
+    "ROW_BORDER": "#F1F3F7",
+    "HOVER": "#F2F3F7",
+    "PRESS": "#E9EBF0",
+    "HIST_BORDER": "#EEF1F5",
+    "HIST_HOVER": "#F7FAFF",
+    "HIST_HOVER_BORDER": "#D8E6FF",
+    "SEL_BG": "#E8F1FF",
+    "SCROLL": "#D3D7DE",
+    "SCROLL_HOVER": "#BFC4CD",
+    "BROWSER_BG": "#F7F8FA",
+    "BROWSER_BORDER": "#EFF1F4",
+    "DISABLED": "#C3C8D0",
+    "DISABLED_BORDER": "#EDEFF3",
+    "STOP": "#2B303B",
+    "STOP_HOVER": "#3A4150",
+    "STOP_PRESS": "#22262F",
+    "SHADOW": "24, 45, 88, 52",
+    "SEG_TRACK": "#EAECF1",
+    "SEG_THUMB": "#FFFFFF",
+    "SWITCH_OFF": "#D6DAE1",
+    "KEYCAP_BG": "rgba(255, 255, 255, 245)",
+    "KEYCAP_BORDER": "#D7DFEC",
+    "KEYCAP_FG": "#1F2937",
+    "CODE_EMPTY": "#C3C8D0",
+    "CODE_DASH": "#E2E7EF",
+    "PREVIEW_EMPTY": "#CFD6E2",
+    "PREVIEW_BG": "#0F1319",
+    "TOAST_OK_BG": "#EAF8EF",
+    "TOAST_WARN_BG": "#FFF4E5",
+    "TOAST_ERR_BG": "#FFEDEC",
+    "TITLEBAR": "#F7FAFF",
+    # Liquid Glass：卡片自绘用的分层颜色（填充 / 顶部高光 / 描边 / 底部暗边）
+    "GLASS_FILL": (255, 255, 255, 112),
+    "GLASS_TOP": (255, 255, 255, 86),
+    "GLASS_EDGE": (255, 255, 255, 190),
+    "GLASS_SHADE": (70, 110, 180, 36),
+    "GLASS_HI": "#FFFFFF",
+    "GLASS_LO": "#F1F5FC",
+    "EDGE_LINE": (186, 202, 228, 205),
+    "EDGE_QSS": "rgba(186, 202, 228, 205)",
+    "AURORA": [
+        (0.04, -0.06, 0.86, (96, 170, 255, 96)),
+        (0.94, 0.10, 0.68, (152, 132, 255, 66)),
+        (0.30, 1.08, 0.74, (58, 130, 242, 80)),
+        (0.78, 0.66, 0.52, (176, 156, 255, 38)),
+    ],
+    "CARD_DISP": [
+        (0.00, (120, 200, 255, 70)),
+        (0.34, (255, 255, 255, 132)),
+        (0.70, (198, 158, 255, 74)),
+        (1.00, (140, 186, 255, 60)),
+    ],
+    # iOS 设置页图标的七种色，只用在图标底板上，界面主体仍是蓝白
+    "T_BLUE": "#007AFF",
+    "T_GREEN": "#34C759",
+    "T_ORANGE": "#FF9500",
+    "T_PURPLE": "#AF52DE",
+    "T_CYAN": "#32ADE6",
+    "T_GRAY": "#8E8E93",
+    "T_RED": "#FF3B30",
+}
+
+DARK = {
+    "BG": "qradialgradient(cx:0.12, cy:-0.18, radius:1.7, fx:0.12, fy:-0.18, stop:0 #46536A, stop:0.30 #29313D, stop:1 #12161C)",
+    "BG_STOPS": [
+        (0.00, (70, 83, 106)),
+        (0.30, (41, 49, 61)),
+        (1.00, (18, 22, 28)),
+    ],
+    "BG_CENTER": (0.12, -0.18),
+    "BG_RADIUS": 1.7,
+    "CARD": "rgba(41, 47, 58, 244)",
+    "CARD_SOLID": "#292F3A",
+    "BORDER": "rgba(78, 88, 105, 210)",
+    "TEXT": "#E7EBF3",
+    "MUTED": "#A3ACBC",
+    "FAINT": "#727B8C",
+    "ACCENT": "#3D8BFD",
+    "ACCENT_HOVER": "#5AA0FF",
+    "ACCENT_PRESS": "#2F79E8",
+    "OK": "#4ADE80",
+    "OK_SOFT": "#17392A",
+    "WARN": "#FBBF24",
+    "DANGER": "#F87171",
+    "SOFT_BG": "#20242C",
+    "INPUT": "rgba(46, 53, 66, 248)",
+    "ROW_BORDER": "#333A46",
+    "HOVER": "#333A47",
+    "PRESS": "#3C4452",
+    "HIST_BORDER": "#39414E",
+    "HIST_HOVER": "#2E3644",
+    "HIST_HOVER_BORDER": "#4A6288",
+    "SEL_BG": "#2C3E58",
+    "SCROLL": "#3F4754",
+    "SCROLL_HOVER": "#515B6B",
+    "BROWSER_BG": "#20242C",
+    "BROWSER_BORDER": "#333A46",
+    "DISABLED": "#5C6676",
+    "DISABLED_BORDER": "#2E3542",
+    "STOP": "#40485A",
+    "STOP_HOVER": "#4C566B",
+    "STOP_PRESS": "#363D4C",
+    "SHADOW": "0, 0, 0, 95",
+    "SEG_TRACK": "#1E232B",
+    "SEG_THUMB": "#3A424F",
+    "SWITCH_OFF": "#4A5364",
+    "KEYCAP_BG": "rgba(58, 66, 79, 250)",
+    "KEYCAP_BORDER": "#4B5464",
+    "KEYCAP_FG": "#E7EBF3",
+    "CODE_EMPTY": "#6B7485",
+    "CODE_DASH": "#3A424F",
+    "PREVIEW_EMPTY": "#4A5364",
+    "PREVIEW_BG": "#0B0E12",
+    "TOAST_OK_BG": "#17392A",
+    "TOAST_WARN_BG": "#3A2E12",
+    "TOAST_ERR_BG": "#3B1D1D",
+    "TITLEBAR": "#1A1E25",
+    "GLASS_FILL": (29, 37, 49, 112),
+    "GLASS_TOP": (255, 255, 255, 20),
+    "GLASS_EDGE": (255, 255, 255, 42),
+    "GLASS_SHADE": (0, 0, 0, 76),
+    "GLASS_HI": "#353C4A",
+    "GLASS_LO": "#262C36",
+    "EDGE_LINE": (78, 88, 105, 215),
+    "EDGE_QSS": "rgba(78, 88, 105, 215)",
+    "AURORA": [
+        (0.04, -0.06, 0.88, (52, 118, 234, 138)),
+        (0.94, 0.06, 0.70, (122, 70, 212, 84)),
+        (0.32, 1.08, 0.76, (26, 78, 172, 110)),
+    ],
+    "CARD_DISP": [
+        (0.00, (96, 184, 255, 88)),
+        (0.34, (255, 255, 255, 56)),
+        (0.70, (182, 126, 255, 82)),
+        (1.00, (110, 152, 255, 62)),
+    ],
+    "T_BLUE": "#0A84FF",
+    "T_GREEN": "#30D158",
+    "T_ORANGE": "#FF9F0A",
+    "T_PURPLE": "#BF5AF2",
+    "T_CYAN": "#64D2FF",
+    "T_GRAY": "#8E8E93",
+    "T_RED": "#FF453A",
+}
+
+PAL = dict(LIGHT)
+BG = PAL["BG"]
+CARD = PAL["CARD"]
+BORDER = PAL["BORDER"]
+TEXT = PAL["TEXT"]
+MUTED = PAL["MUTED"]
+FAINT = PAL["FAINT"]
+ACCENT = PAL["ACCENT"]
+ACCENT_HOVER = PAL["ACCENT_HOVER"]
+OK = PAL["OK"]
+OK_SOFT = PAL["OK_SOFT"]
+WARN = PAL["WARN"]
+DANGER = PAL["DANGER"]
+SOFT_BG = PAL["SOFT_BG"]
 
 GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$")
 DEFAULT_W, DEFAULT_H = 1180, 820
 
 
-QSS = f"""
+def squircle_path(rect: QRectF, radius: float) -> QPainterPath:
+    """连续曲率圆角（iOS squircle 的近似）。
+
+    普通 border-radius 是正圆弧，拐角和直线交接处有明显折点；
+    这里把贝塞尔控制点往角心外拉，曲率连续过渡，视觉上更「饱满」。
+    """
+    x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+    r = min(radius, w / 2.0, h / 2.0)
+    c = r * 0.58
+    k = r * 0.92
+    path = QPainterPath()
+    path.moveTo(x + r, y)
+    path.lineTo(x + w - r, y)
+    path.cubicTo(x + w - r + c, y, x + w, y + r - k, x + w, y + r)
+    path.lineTo(x + w, y + h - r)
+    path.cubicTo(x + w, y + h - r + c, x + w - r + k, y + h, x + w - r, y + h)
+    path.lineTo(x + r, y + h)
+    path.cubicTo(x + r - c, y + h, x, y + h - r + k, x, y + h - r)
+    path.lineTo(x, y + r)
+    path.cubicTo(x, y + r - c, x + r - k, y, x + r, y)
+    path.closeSubpath()
+    return path
+
+
+def build_qss(p: dict) -> str:
+    """按配色 token 生成整套 QSS，切换主题时整块重建。"""
+    return f"""
 QWidget {{
-    font-family: "{FONT_UI}";
+    font-family: {FONT_STACK};
     font-size: 13px;
-    color: {TEXT};
+    color: {p['TEXT']};
 }}
-QMainWindow, QWidget#Root {{ background: {BG}; }}
+QMainWindow, QWidget#Root {{ background: transparent; }}
 QFrame#Card {{
-    background: {CARD};
-    border: 1px solid {BORDER};
-    border-radius: 16px;
+    background: transparent;
+    border: none;
+}}
+QFrame#SaveBar {{
+    background: transparent;
+    border: none;
+}}
+QFrame#Row {{
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid {p['ROW_BORDER']};
+}}
+QLabel#RowTitle {{
+    background: transparent;
+    color: {p['TEXT']};
+    font-size: 15px;
+    font-weight: 500;
 }}
 QFrame#HistRow {{
-    background: {CARD};
-    border: 1px solid #EEF1F5;
-    border-radius: 10px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 {p['GLASS_HI']}, stop:1 {p['GLASS_LO']});
+    border: 1px solid {p['EDGE_QSS']};
+    border-radius: 14px;
 }}
 QFrame#HistRow:hover {{
-    background: #F7FAFF;
-    border-color: #D8E6FF;
+    background: {p['HIST_HOVER']};
+    border-color: {p['HIST_HOVER_BORDER']};
 }}
-QLabel#Muted {{ color: {MUTED}; font-size: 13px; }}
-QLabel#Faint {{ color: {FAINT}; font-size: 12px; }}
-QLabel#CardTitle {{ color: {MUTED}; font-size: 13px; font-weight: 600; }}
-QLabel#SectionTitle {{ color: {TEXT}; font-size: 15px; font-weight: 600; }}
+QLabel#Muted {{ color: {p['MUTED']}; font-size: 13px; }}
+QLabel#Faint {{ color: {p['FAINT']}; font-size: 12px; }}
+QLabel#CardTitle {{ color: {p['MUTED']}; font-size: 12px; font-weight: 600; letter-spacing: 0.6px; }}
+QLabel#SectionTitle {{ color: {p['TEXT']}; font-size: 15px; font-weight: 600; }}
 QPushButton#Primary {{
-    background: {ACCENT};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 {p['ACCENT_HOVER']}, stop:0.55 {p['ACCENT']}, stop:1 {p['ACCENT_PRESS']});
     color: #FFFFFF;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 30%);
     border-radius: 23px;
     font-size: 16px;
     font-weight: 600;
 }}
-QPushButton#Primary:hover {{ background: {ACCENT_HOVER}; }}
-QPushButton#Primary:pressed {{ background: #0059B3; }}
-QPushButton#Primary[role="stop"] {{ background: {DANGER}; }}
-QPushButton#Primary[role="stop"]:hover {{ background: #E0342B; }}
-QPushButton#Ghost {{
-    background: {CARD};
-    border: 1px solid {BORDER};
-    border-radius: 12px;
-    color: {TEXT};
-    font-size: 13px;
-    padding: 6px 12px;
+QPushButton#Primary:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #3F9BFF, stop:0.55 {p['ACCENT_HOVER']}, stop:1 {p['ACCENT']});
 }}
-QPushButton#Ghost:hover {{ background: #F2F3F7; }}
-QPushButton#Ghost:pressed {{ background: #E9EBF0; }}
-QPushButton#Ghost:disabled {{ color: #C3C8D0; border-color: #EDEFF3; }}
+QPushButton#Primary:pressed {{
+    background: {p['ACCENT_PRESS']};
+    padding-top: 2px;
+    padding-bottom: 0px;
+}}
+/* 停止是常规动作，不该用危险红；红色只留给真正的错误 */
+QPushButton#Primary[role="stop"] {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #3A404D, stop:1 #232833);
+    border: 1px solid rgba(255, 255, 255, 16%);
+}}
+QPushButton#Primary[role="stop"]:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #454C5C, stop:1 #2B303B);
+}}
+QPushButton#Primary[role="stop"]:pressed {{ background: #1E222A; }}
+QPushButton#Ghost {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0.00 {p['GLASS_HI']}, stop:0.46 {p['GLASS_LO']}, stop:1.00 {p['GLASS_LO']});
+    border: 1px solid {p['EDGE_QSS']};
+    border-top-color: rgba(255, 255, 255, 62%);
+    border-radius: 16px;
+    color: {p['TEXT']};
+    font-size: 13px;
+    font-weight: 500;
+    padding: 7px 16px;
+}}
+QPushButton#Ghost:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0.00 {p['GLASS_HI']}, stop:0.46 {p['GLASS_HI']}, stop:1.00 {p['GLASS_LO']});
+    border-color: {p['HIST_HOVER_BORDER']};
+}}
+QPushButton#Ghost:pressed {{
+    background: {p['PRESS']};
+    padding-top: 8px;
+    padding-bottom: 6px;
+}}
+QPushButton#Ghost:disabled {{ color: {p['DISABLED']}; border-color: {p['DISABLED_BORDER']}; }}
 QPushButton#Mini {{
-    background: transparent;
-    border: 1px solid {BORDER};
-    border-radius: 11px;
-    color: {TEXT};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0.00 {p['GLASS_HI']}, stop:1.00 {p['GLASS_LO']});
+    border: 1px solid {p['EDGE_QSS']};
+    border-radius: 12px;
+    color: {p['TEXT']};
     font-size: 12px;
     padding: 3px 10px;
 }}
-QPushButton#Mini:hover {{ background: #F2F3F7; }}
+QPushButton#Mini:hover {{ background: {p['GLASS_HI']}; border-color: {p['HIST_HOVER_BORDER']}; }}
+QPushButton#Mini:pressed {{ background: {p['PRESS']}; padding-top: 4px; padding-bottom: 2px; }}
 QPushButton#Link {{
     background: transparent;
     border: none;
-    color: {ACCENT};
+    color: {p['ACCENT']};
     font-size: 13px;
     font-weight: 600;
     padding: 0;
 }}
-QPushButton#Link:hover {{ color: {ACCENT_HOVER}; }}
+QPushButton#Link:hover {{ color: {p['ACCENT_HOVER']}; }}
 QComboBox, QLineEdit, QSpinBox {{
-    background: {CARD};
-    border: 1px solid {BORDER};
-    border-radius: 10px;
-    padding: 6px 8px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0.00 {p['GLASS_HI']}, stop:1.00 {p['GLASS_LO']});
+    border: 1px solid {p['EDGE_QSS']};
+    border-radius: 14px;
+    padding: 7px 12px;
     font-size: 13px;
-    selection-background-color: {ACCENT};
+    selection-background-color: {p['ACCENT']};
 }}
-QComboBox:focus, QLineEdit:focus, QSpinBox:focus {{ border-color: {ACCENT}; }}
+QComboBox:focus, QLineEdit:focus, QSpinBox:focus {{ border-color: {p['ACCENT']}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
 QComboBox QAbstractItemView {{
-    background: {CARD};
-    border: 1px solid {BORDER};
+    background: {p['CARD_SOLID']};
+    border: 1px solid {p['BORDER']};
     border-radius: 10px;
     padding: 4px;
-    selection-background-color: #E8F1FF;
-    selection-color: {TEXT};
+    selection-background-color: {p['SEL_BG']};
+    selection-color: {p['TEXT']};
     outline: none;
 }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 18px; border: none; background: transparent; }}
-QSlider::groove:horizontal {{ height: 6px; background: {BORDER}; border-radius: 3px; }}
-QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 3px; }}
+QSlider::groove:horizontal {{ height: 6px; background: {p['BORDER']}; border-radius: 3px; }}
+QSlider::sub-page:horizontal {{ background: {p['ACCENT']}; border-radius: 3px; }}
 QSlider::handle:horizontal {{
-    background: {ACCENT};
+    background: {p['ACCENT']};
     width: 18px;
     height: 18px;
     margin: -6px 0;
     border-radius: 9px;
 }}
-QSlider::handle:horizontal:hover {{ background: {ACCENT_HOVER}; }}
+QSlider::handle:horizontal:hover {{ background: {p['ACCENT_HOVER']}; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
-QScrollBar::handle:vertical {{ background: #D3D7DE; border-radius: 4px; min-height: 32px; }}
-QScrollBar::handle:vertical:hover {{ background: #BFC4CD; }}
+QScrollBar::handle:vertical {{ background: {p['SCROLL']}; border-radius: 4px; min-height: 32px; }}
+QScrollBar::handle:vertical:hover {{ background: {p['SCROLL_HOVER']}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
 QTextBrowser {{
-    background: #F7F8FA;
-    border: 1px solid #EFF1F4;
-    border-radius: 12px;
+    background: {p['BROWSER_BG']};
+    border: 1px solid {p['BROWSER_BORDER']};
+    border-radius: 16px;
     padding: 10px;
     font-size: 13px;
 }}
 """
+
+
+QSS = build_qss(PAL)
+
+
+def apply_palette(name: str) -> str:
+    """换一套配色 token 并重建 QSS，返回新的 QSS 供调用方 setStyleSheet。"""
+    global PAL, BG, CARD, BORDER, TEXT, MUTED, FAINT, ACCENT, ACCENT_HOVER
+    global OK, OK_SOFT, WARN, DANGER, SOFT_BG, QSS
+    PAL = dict(DARK if name == "dark" else LIGHT)
+    for key in ("BG", "CARD", "BORDER", "TEXT", "MUTED", "FAINT", "ACCENT",
+                "ACCENT_HOVER", "OK", "OK_SOFT", "WARN", "DANGER", "SOFT_BG"):
+        globals()[key] = PAL[key]
+    QSS = build_qss(PAL)
+    return QSS
+
+
+def _shadow_color() -> QColor:
+    r, g, b, a = [int(v) for v in PAL["SHADOW"].split(",")]
+    return QColor(r, g, b, a)
+
+
+def _make_icon(name: str, color: str | None = None) -> QIcon:
+    """取一个线性图标；qtawesome 缺失或字体异常时返回空图标，界面照常可用。"""
+    try:
+        import qtawesome as qta
+        return qta.icon(name, color=color or TEXT)
+    except Exception:
+        return QIcon()
+
+
+def _set_btn_icon(btn: QPushButton, name: str, color: str | None = None, size: int = 16) -> None:
+    ic = _make_icon(name, color or MUTED)
+    if not ic.isNull():
+        btn.setIcon(ic)
+        btn.setIconSize(QSize(size, size))
+    try:
+        btn.setProperty("icon_name", name)
+        btn.setProperty("icon_size", size)
+    except Exception:
+        pass
+
 
 
 # --------------------------------------------------------------------- 小部件
@@ -223,11 +518,11 @@ class Switch(QAbstractButton):
         self.setCheckable(True)
         self.setChecked(bool(checked))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(48, 28)
+        self.setFixedSize(52, 31)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._t = 1.0 if checked else 0.0
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(150)
+        self._anim.setDuration(220)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._on_value)
         self.toggled.connect(self._animate)
@@ -247,19 +542,35 @@ class Switch(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         h, w = self.height(), self.width()
         t = self._t
-        off = QColor("#D6DAE1")
+        off = QColor(PAL["SWITCH_OFF"])
         on = QColor(ACCENT)
         col = QColor(
             int(off.red() + (on.red() - off.red()) * t),
             int(off.green() + (on.green() - off.green()) * t),
             int(off.blue() + (on.blue() - off.blue()) * t),
         )
+        track = QRectF(0.5, 0.5, w - 1, h - 1)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(col)
-        p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
+        p.drawRoundedRect(track, (h - 1) / 2, (h - 1) / 2)
+        # 轨道顶部一层内高光，玻璃感就出来了
+        gloss = QLinearGradient(0, 0, 0, h)
+        gloss.setColorAt(0.0, QColor(255, 255, 255, 46))
+        gloss.setColorAt(0.55, QColor(255, 255, 255, 0))
+        p.setBrush(gloss)
+        p.drawRoundedRect(track.adjusted(1, 1, -1, -1), (h - 3) / 2, (h - 3) / 2)
+
+        d = h - 6
         x = 3 + (w - h) * t
-        p.setBrush(QColor("#FFFFFF"))
-        p.drawEllipse(QRectF(x, 3, h - 6, h - 6))
+        ball = QRectF(x, 3, d, d)
+        p.setBrush(QColor(0, 0, 0, 40))
+        p.drawEllipse(ball.translated(0, 1))
+        knob = QLinearGradient(0, ball.top(), 0, ball.bottom())
+        knob.setColorAt(0.0, QColor("#FFFFFF"))
+        knob.setColorAt(1.0, QColor("#F1F3F8"))
+        p.setBrush(knob)
+        p.setPen(QPen(QColor(0, 0, 0, 22), 1))
+        p.drawEllipse(ball)
 
 
 class SegmentedTabs(QWidget):
@@ -273,6 +584,7 @@ class SegmentedTabs(QWidget):
         self._seg_w = seg_width
         self._seg_h = seg_height
         self._n = len(labels)
+        self._labels = list(labels)
         self._index = 0
         self._pos = 0.0
         self.setFixedSize(seg_width * self._n, seg_height)
@@ -311,35 +623,141 @@ class SegmentedTabs(QWidget):
         self.changed.emit(index)
 
     def _restyle_buttons(self) -> None:
-        for i, btn in enumerate(self._btns):
-            active = i == self._index
-            color = TEXT if active else MUTED
-            weight = 600 if active else 400
+        # 文字交给 paintEvent 画：QPushButton 在深色主题下会继承错的前景色，
+        # 干脆让按钮只负责接收点击，视觉全部自绘
+        for btn in self._btns:
+            btn.setText("")
             btn.setStyleSheet(
-                "QPushButton { background: transparent; border: none;"
-                f" font-size: 15px; font-weight: {weight}; color: {color}; }}"
-                "QPushButton:hover { color: #111827; }"
+                "QPushButton { background: transparent; border: none; color: transparent; }"
             )
+        self.update()
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         h, w = self.height(), self.width()
+        track = QRectF(0.5, 0.5, w - 1, h - 1)
+        path = squircle_path(track, h / 2)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#EAECF1"))
-        p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
+        p.setBrush(QColor(PAL["SEG_TRACK"]))
+        p.drawPath(path)
+        p.save()
+        p.setClipPath(path)
+        shade = QLinearGradient(0, 0, 0, h * 0.5)
+        shade.setColorAt(0.0, QColor(0, 0, 0, 26))
+        shade.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.fillRect(track, shade)
+        p.restore()
+
         x = self._pos * self._seg_w
-        p.setBrush(QColor(CARD))
-        p.drawRoundedRect(QRectF(x + 3, 3, self._seg_w - 6, h - 6), (h - 6) / 2, (h - 6) / 2)
+        thumb = QRectF(x + 3, 3, self._seg_w - 6, h - 6)
+        tpath = squircle_path(thumb, (h - 6) / 2)
+        p.setBrush(QColor(0, 0, 0, 30))
+        p.drawPath(tpath.translated(0, 1))
+        p.setBrush(QColor(PAL["SEG_THUMB"]))
+        p.drawPath(tpath)
+
+        hi = QColor(*PAL["GLASS_TOP"])
+        hi.setAlpha(min(255, hi.alpha() // 2))
+        p.save()
+        p.setClipPath(tpath)
+        gloss = QLinearGradient(0, thumb.top(), 0, thumb.top() + thumb.height() * 0.7)
+        gloss.setColorAt(0.0, hi)
+        gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(thumb, gloss)
+        p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(*PAL["GLASS_EDGE"]), 1))
+        p.drawPath(tpath)
+
+        # 文字自绘：选中项用正文色 + 半粗，未选中用次要灰
+        for i, label in enumerate(self._labels):
+            sel = i == self._index
+            f = QFont(FONT_UI)
+            f.setPixelSize(15)
+            f.setWeight(QFont.Weight.DemiBold if sel else QFont.Weight.Normal)
+            p.setFont(f)
+            p.setPen(QColor(PAL["TEXT"] if sel else PAL["MUTED"]))
+            p.drawText(
+                QRectF(i * self._seg_w, 0, self._seg_w, h),
+                Qt.AlignmentFlag.AlignCenter,
+                label,
+            )
 
 
-class Card(QFrame):
-    """白底圆角卡片：标题 + 内容区。"""
+class Aurora(QWidget):
+    """底层彩色光晕。卡片半透明后能透出不同色温，玻璃才有东西可透。"""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = max(1, self.width()), max(1, self.height())
+        # 壁纸层：径向渐变打底，和原来的窗口底色一致，只是搬到自绘，方便被 Card 抓去做模糊
+        cx0, cy0 = PAL["BG_CENTER"]
+        g0 = QRadialGradient(cx0 * w, cy0 * h, PAL["BG_RADIUS"] * max(w, h))
+        for pos, col in PAL["BG_STOPS"]:
+            g0.setColorAt(pos, QColor(*col))
+        p.fillRect(self.rect(), g0)
+        for cx, cy, rr, color in PAL["AURORA"]:
+            base = QColor(*color)
+            g = QRadialGradient(cx * w, cy * h, rr * max(w, h))
+            g.setColorAt(0.0, base)
+            mid = QColor(base)
+            mid.setAlpha(int(base.alpha() * 0.45))
+            g.setColorAt(0.42, mid)
+            g.setColorAt(1.0, QColor(base.red(), base.green(), base.blue(), 0))
+            p.fillRect(self.rect(), g)
+
+
+class LogoMark(QWidget):
+    """RL 字标：squircle 底板 + 蓝色渐变 + 顶部高光，和 iOS 图标一个做法。"""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedSize(38, 38)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
+        path = squircle_path(r, 11)
+        grad = QLinearGradient(r.left(), r.top(), r.right(), r.bottom())
+        grad.setColorAt(0.0, QColor("#5B98FF"))
+        grad.setColorAt(1.0, QColor("#0A56C8"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.fillPath(path, grad)
+        p.save()
+        p.setClipPath(path)
+        gloss = QLinearGradient(r.left(), r.top(), r.left(), r.top() + r.height() * 0.6)
+        gloss.setColorAt(0.0, QColor(255, 255, 255, 118))
+        gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(r, gloss)
+        p.restore()
+        pen = QPen(QColor(255, 255, 255, 70))
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        f = QFont(FONT_EN)
+        f.setPixelSize(18)
+        f.setWeight(QFont.Weight.Bold)
+        p.setFont(f)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "RL")
+
+
+class Card(QWidget):
+    """Liquid Glass 卡片：连续曲率圆角 + 顶部内高光 + 底部内暗边，靠投影浮起来。"""
 
     def __init__(self, title: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("Card")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 16, 20, 20)
         outer.setSpacing(10)
@@ -351,10 +769,174 @@ class Card(QFrame):
         self.body.setSpacing(10)
         outer.addLayout(self.body)
 
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(34)
+        shadow.setOffset(0, 8)
+        shadow.setColor(_shadow_color())
+        self.setGraphicsEffect(shadow)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = squircle_path(r, 26)
+
+        # 真正的毛玻璃：把窗口底图按本卡位置裁一块模糊背景垫在下面，
+        # 这就是 iOS 26 / Windows Acrylic 的做法，比单纯半透明白更像玻璃
+        blur = getattr(self.window(), "_blur_bg", None)
+        if blur is not None and not blur.isNull():
+            off = self.mapTo(self.window(), QPoint(0, 0))
+            piece = blur.copy(off.x(), off.y(), self.width(), self.height())
+            p.save()
+            p.setClipPath(path)
+            p.drawPixmap(0, 0, piece)
+            p.restore()
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.fillPath(path, QColor(*PAL["GLASS_FILL"]))
+
+        p.save()
+        p.setClipPath(path)
+        top = QLinearGradient(r.left(), r.top(), r.left(), r.top() + r.height() * 0.55)
+        top.setColorAt(0.0, QColor(*PAL["GLASS_TOP"]))
+        top.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(r, top)
+
+        # 左上一团镜面反光，玻璃才有「光打在上面」的实感
+        hi = QColor(*PAL["GLASS_TOP"])
+        spec = QRadialGradient(
+            r.left() + r.width() * 0.24, r.top() + r.height() * 0.08,
+            min(r.width(), r.height()) * 0.62,
+        )
+        spec.setColorAt(0.0, hi)
+        soft = QColor(hi)
+        soft.setAlpha(int(hi.alpha() * 0.32))
+        spec.setColorAt(0.55, soft)
+        spec.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(r, spec)
+
+        bottom = QLinearGradient(r.left(), r.bottom(), r.left(), r.bottom() - r.height() * 0.30)
+        bottom.setColorAt(0.0, QColor(*PAL["GLASS_SHADE"]))
+        bottom.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.fillRect(r, bottom)
+
+        # 内侧 3px 折射环：贴着边缘一圈微亮，模拟玻璃把光折进来
+        stroker = QPainterPathStroker()
+        stroker.setWidth(3.0)
+        ring = stroker.createStroke(path).intersected(path)
+        p.fillPath(ring, QColor(255, 255, 255, 32))
+        p.restore()
+
+        # 边缘色散带：玻璃棱镜的招牌细节，极淡的蓝→白→紫，iOS 26 就是这么做的
+        ds = QPainterPathStroker()
+        ds.setWidth(2.6)
+        band = ds.createStroke(path)
+        lg = QLinearGradient(r.topLeft(), r.bottomRight())
+        for pos, col in PAL["CARD_DISP"]:
+            lg.setColorAt(pos, QColor(*col))
+        p.setBrush(QBrush(lg))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPath(band)
+
+        pen = QPen(QColor(*PAL["EDGE_LINE"]))
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        # 再往里收 1px 画一道白高光，玻璃边缘才有厚度
+        inner = squircle_path(r.adjusted(1, 1, -1, -1), 25)
+        p.setPen(QPen(QColor(*PAL["GLASS_EDGE"]), 1))
+        p.drawPath(inner)
+
 
 def repolish(widget: QWidget) -> None:
     widget.style().unpolish(widget)
     widget.style().polish(widget)
+
+
+class IconBadge(QWidget):
+    """iOS 设置页左侧的彩色圆角图标：squircle 实底 + 顶部内高光 + 白色线性图标。"""
+
+    def __init__(self, icon: str, tint: str = "blue", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedSize(40, 40)
+        self._icon = icon
+        self._tint = tint
+
+    def set_tint(self, tint: str, icon: str | None = None) -> None:
+        self._tint = tint
+        if icon:
+            self._icon = icon
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
+        path = squircle_path(r, 10)
+        base = QColor(PAL.get("T_" + self._tint.upper(), PAL["ACCENT"]))
+        grad = QLinearGradient(r.left(), r.top(), r.left(), r.bottom())
+        grad.setColorAt(0.0, base.lighter(118))
+        grad.setColorAt(1.0, base)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.fillPath(path, grad)
+
+        p.save()
+        p.setClipPath(path)
+        gloss = QLinearGradient(r.left(), r.top(), r.left(), r.top() + r.height() * 0.52)
+        gloss.setColorAt(0.0, QColor(255, 255, 255, 52))
+        gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(r, gloss)
+        p.restore()
+
+        p.setPen(QPen(QColor(255, 255, 255, 66), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+
+        try:
+            import qtawesome as qta
+
+            pm = qta.icon(self._icon, color="#FFFFFF").pixmap(21, 21)
+            if not pm.isNull():
+                p.drawPixmap(int((self.width() - 21) / 2), int((self.height() - 21) / 2), pm)
+        except Exception:
+            pass
+
+
+class SettingRow(QWidget):
+    """iOS 分组列表的一行：左图标 + 标题/说明 + 右侧控件，底部一条缩进分隔线。
+
+    分隔线从文字起点（图标右侧）开始，这是 iOS 列表最显眼的细节；
+    整行自绘，避免 QSS 的 border-bottom 只能画通栏。
+    """
+
+    def __init__(self, icon: str = "", tint: str = "blue", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._last = False
+        self.setMinimumHeight(70)
+        self.row_layout = QHBoxLayout(self)
+        self.row_layout.setContentsMargins(0, 10, 0, 10)
+        self.row_layout.setSpacing(14)
+        self.badge: IconBadge | None = None
+        if icon:
+            self.badge = IconBadge(icon, tint)
+            self.row_layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self.row_layout.addSpacing(2)
+        self.text_col = QVBoxLayout()
+        self.text_col.setSpacing(3)
+        self.row_layout.addLayout(self.text_col, 1)
+
+    def set_last(self, last: bool) -> None:
+        self._last = last
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        if self._last:
+            return
+        p = QPainter(self)
+        p.setPen(QPen(QColor(PAL["ROW_BORDER"]), 1))
+        p.drawLine(54, self.height() - 1, self.width(), self.height() - 1)
 
 
 class Toast(QFrame):
@@ -370,13 +952,13 @@ class Toast(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         palette = {
-            "ok": ("#EAF8EF", OK),
-            "warn": ("#FFF4E5", WARN),
-            "error": ("#FFEDEC", DANGER),
+            "ok": (PAL["TOAST_OK_BG"], OK),
+            "warn": (PAL["TOAST_WARN_BG"], WARN),
+            "error": (PAL["TOAST_ERR_BG"], DANGER),
         }
         bg, fg = palette.get(kind, palette["ok"])
         self.setStyleSheet(
-            f"QFrame#Toast {{ background: {bg}; border: 1px solid {BORDER}; border-radius: 12px; }}"
+            f"QFrame#Toast {{ background: {bg}; border: 1px solid {BORDER}; border-radius: 18px; }}"
             f"QFrame#Toast QLabel {{ color: {fg}; font-size: 13px; font-weight: 600; background: transparent; }}"
         )
         lay = QHBoxLayout(self)
@@ -828,6 +1410,8 @@ class QtMainWindow(QMainWindow):
         self._update_dialog: UpdateDialog | None = None
         self._capture_hide_ok = False
         self._selector: AreaSelector | None = None
+        self._glass = False
+        self._glass_tried = False
         self._need_disclaimer = (
             False if skip_disclaimer
             else not bool(self.cfg.get("disclaimer_accepted", False))
@@ -836,6 +1420,9 @@ class QtMainWindow(QMainWindow):
         self.setWindowTitle(APP_TITLE)
         self.resize(DEFAULT_W, DEFAULT_H)
         self.setMinimumSize(1080, 740)
+        apply_palette(str(self.cfg.get("theme") or "light"))
+        self._theme = str(self.cfg.get("theme") or "light")
+        self._theming = False
         self.setStyleSheet(QSS)
         self._restore_geometry()
 
@@ -856,6 +1443,7 @@ class QtMainWindow(QMainWindow):
         })
 
         self._build_ui()
+        self._restyle_dynamic()
         self._refresh_engine_hint()
         self._bind_hotkeys()
 
@@ -901,6 +1489,67 @@ class QtMainWindow(QMainWindow):
         else:
             self._center()
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        root = self.centralWidget()
+        aurora = getattr(self, "_aurora", None)
+        if aurora is not None and root is not None:
+            aurora.setGeometry(root.rect())
+            aurora.lower()
+            self._schedule_blur_bg()
+        self._toast_reposition()
+
+    def _schedule_blur_bg(self) -> None:
+        """防抖后重建模糊底图，拖窗口时不至于每帧都跑一次高斯。"""
+        t = getattr(self, "_bg_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._rebuild_blur_bg)
+            self._bg_timer = t
+        t.start(90)
+
+    def _rebuild_blur_bg(self) -> None:
+        """把背景层抓成位图做高斯模糊，卡片再从中裁自己那块当底。
+
+        这就是 Windows Acrylic 和 iOS 26 液态玻璃的实际做法：不是纯半透明，
+        而是「背景被磨砂过」。窗口内背景是我们自己画的，所以缩小再放大做近似，
+        一次 resize 只算一次，成本可控。
+        """
+        aurora = getattr(self, "_aurora", None)
+        if aurora is None:
+            return
+        pm = aurora.grab()
+        if pm.isNull() or pm.width() < 16 or pm.height() < 16:
+            return
+        try:
+            from PIL import Image, ImageEnhance, ImageFilter
+
+            img = pm.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+            w, h = img.width(), img.height()
+            data = bytes(img.constBits())
+            pil = Image.frombytes("RGBA", (w, h), data, "raw", "RGBA", img.bytesPerLine(), 1)
+            sw, sh = max(1, w // 4), max(1, h // 4)
+            small = pil.resize((sw, sh), Image.BILINEAR).filter(ImageFilter.GaussianBlur(5))
+            big = small.resize((w, h), Image.BICUBIC)
+            # Acrylic 的 vibrancy：玻璃会把后面的颜色提饱和，透出来才鲜活
+            big = ImageEnhance.Color(big).enhance(1.35)
+            qimg = QImage(big.tobytes(), w, h, QImage.Format.Format_RGBA8888)
+            self._blur_bg = QPixmap.fromImage(qimg)
+        except Exception:
+            self._blur_bg = pm
+        for c in self.findChildren(Card):
+            c.update()
+
+    def _toast_reposition(self) -> None:
+        t = getattr(self, "_toast", None)
+        if t is not None:
+            try:
+                t.move(int((self.width() - t.width()) / 2),
+                       self.height() - t.height() - 26)
+            except Exception:
+                pass
+
     def _center(self) -> None:
         screen = QGuiApplication.primaryScreen()
         if not screen:
@@ -908,10 +1557,190 @@ class QtMainWindow(QMainWindow):
         g = screen.availableGeometry()
         self.move(g.x() + (g.width() - DEFAULT_W) // 2, g.y() + (g.height() - DEFAULT_H) // 2)
 
+    # ------------------------------------------------------------ 背景材质
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._glass_tried:
+            self._glass_tried = True
+            QTimer.singleShot(0, self._apply_glass)
+
+    def _apply_glass(self) -> None:
+        """仿玻璃已经写在 QSS 里，这里只负责把系统标题栏染成同一色系。
+
+        真 DWM 材质没有采用：它取桌面壁纸的色，深色壁纸下会整片发黑，
+        和这套界面冲突。
+        """
+        glass.tint_titlebar(self, PAL["TITLEBAR"])
+        glass.tint_titlebar_text(self, TEXT)
+        glass.set_dark_mode(self, self._theme == "dark")
+
+    # ------------------------------------------------------------ 主题切换
+    def _sync_theme_button(self) -> None:
+        name = "mdi6.weather-sunny" if self._theme == "dark" else "mdi6.weather-night"
+        _set_btn_icon(self.theme_btn, name, MUTED, 17)
+
+    def _toggle_theme(self) -> None:
+        self._switch_theme("light" if self._theme == "dark" else "dark")
+
+    def _switch_theme(self, name: str) -> None:
+        """淡出 → 换配色 → 淡入。中间不落到全透明，避免闪一下黑底。"""
+        if self._theming or name == self._theme:
+            return
+        self._theming = True
+        apply_palette(name)
+        self._theme = name
+        self.cfg.set("theme", name)
+
+        eff = QGraphicsOpacityEffect(self.centralWidget())
+        self.centralWidget().setGraphicsEffect(eff)
+        out = QPropertyAnimation(eff, b"opacity", self)
+        out.setDuration(150)
+        out.setStartValue(1.0)
+        out.setEndValue(0.62)
+        out.setEasingCurve(QEasingCurve.Type.InCubic)
+        self._theme_out = out
+
+        def paint() -> None:
+            self.setStyleSheet(QSS)
+            self._restyle_dynamic()
+            self._refresh_icons()
+            glass.tint_titlebar(self, PAL["TITLEBAR"])
+            glass.tint_titlebar_text(self, TEXT)
+            glass.set_dark_mode(self, name == "dark")
+            self._sync_theme_button()
+
+        def fade_in() -> None:
+            inn = QPropertyAnimation(eff, b"opacity", self)
+            inn.setDuration(240)
+            inn.setStartValue(0.62)
+            inn.setEndValue(1.0)
+            inn.setEasingCurve(QEasingCurve.Type.OutCubic)
+            inn.finished.connect(self._theme_done)
+            self._theme_in = inn
+            inn.start()
+
+        out.finished.connect(paint)
+        out.finished.connect(lambda: QTimer.singleShot(0, fade_in))
+        out.start()
+
+    def _theme_done(self) -> None:
+        try:
+            self.centralWidget().setGraphicsEffect(None)
+        except Exception:
+            pass
+        self._theming = False
+
+    def _refresh_icons(self) -> None:
+        """图标是静态 pixmap，换主题后必须按新颜色重建。"""
+        for btn in self.findChildren(QPushButton):
+            if not btn.property("icon_name"):
+                continue
+            _set_btn_icon(btn, btn.property("icon_name"), MUTED,
+                          int(btn.property("icon_size") or 16))
+
+    def _restyle_dynamic(self) -> None:
+        """QSS 管不到、代码里直接 setStyleSheet 过的控件，在这里统一重刷。"""
+        try:
+            self.logo.setStyleSheet(
+                f"color: {TEXT}; font-family: {FONT_STACK}; font-size: 26px;"
+                ' font-weight: 700; letter-spacing: 0.3px;'
+            )
+        except Exception:
+            pass
+        try:
+            self.ver_btn.setStyleSheet(
+                f"QPushButton#Link {{ background: transparent; border: none; color: {FAINT};"
+                f" font-size: 13px; padding: 0 2px; }}"
+                f"QPushButton#Link:hover {{ color: {ACCENT}; }}"
+            )
+        except Exception:
+            pass
+        try:
+            self._set_pill(bool(self.ctrl.running))
+        except Exception:
+            pass
+        try:
+            for label in (self.interval_show, self.area_label):
+                label.setStyleSheet(
+                    f'color: {MUTED}; font-family: "Consolas"; font-size: 12px;'
+                )
+            self.scan_label.setStyleSheet(
+                f'color: {FAINT}; font-family: "Consolas"; font-size: 12px;'
+            )
+        except Exception:
+            pass
+        try:
+            pix = self.preview_label.pixmap()
+            if pix is not None and not pix.isNull():
+                self.preview_label.setStyleSheet(
+                    f"background: {PAL['PREVIEW_BG']}; border: none; border-radius: 14px;"
+                )
+            else:
+                self.preview_label.setStyleSheet(
+                    f"background: transparent; border: 1px dashed {PAL['PREVIEW_EMPTY']};"
+                    f" border-radius: 14px; color: {FAINT}; font-size: 12px;"
+                )
+        except Exception:
+            pass
+        try:
+            self.history_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+            self.history_holder.setStyleSheet("background: transparent;")
+            self.history_empty.setStyleSheet(
+                f"color: {MUTED}; font-size: 12px; padding: 36px;"
+            )
+        except Exception:
+            pass
+        try:
+            self._aurora.update()
+            self._schedule_blur_bg()
+            self._toast_reposition()
+        except Exception:
+            pass
+        try:
+            self.code_label.setStyleSheet(self._code_style(self.copy_btn.isEnabled()))
+        except Exception:
+            pass
+        try:
+            self.settings_scroll.setStyleSheet(
+                "QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }"
+                f"QScrollBar::handle:vertical {{ background: {PAL['SCROLL']};"
+                " border-radius: 4px; min-height: 32px; }"
+                f"QScrollBar::handle:vertical:hover {{ background: {PAL['SCROLL_HOVER']}; }}"
+                "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+                "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical"
+                " { background: transparent; }"
+            )
+        except Exception:
+            pass
+        try:
+            self.tabs._restyle_buttons()
+        except Exception:
+            pass
+        for k in getattr(self, "_keycaps", []):
+            k.setStyleSheet(
+                'font-family: "Consolas"; font-size: 12px; font-weight: 700;'
+                f" color: {PAL['KEYCAP_FG']}; background: {PAL['KEYCAP_BG']};"
+                f" border: 1px solid {PAL['KEYCAP_BORDER']}; border-radius: 6px;"
+                " padding: 3px 9px;"
+            )
+        for card in self.findChildren(Card):
+            eff = card.graphicsEffect()
+            if isinstance(eff, QGraphicsDropShadowEffect):
+                eff.setColor(_shadow_color())
+        if self._hist_cache:
+            self.on_history(self._hist_cache)
+
+    def _restyle_save_bar(self) -> None:
+        pass
+
     def _build_ui(self) -> None:
         root = QWidget()
         root.setObjectName("Root")
         self.setCentralWidget(root)
+        # 底层光晕先铺上，后面所有半透明卡片都能透到它
+        self._aurora = Aurora(root)
+        self._aurora.setGeometry(root.rect())
+        self._aurora.lower()
         lay = QVBoxLayout(root)
         lay.setContentsMargins(32, 20, 32, 18)
         lay.setSpacing(12)
@@ -933,14 +1762,27 @@ class QtMainWindow(QMainWindow):
         lay.addWidget(self.pages, 1)
 
         lay.addLayout(self._build_footer())
+        self._blur_bg = None
+        # iOS 触感：所有可点控件都用手型光标
+        for w_ in self.findChildren(QPushButton) + self.findChildren(QComboBox):
+            w_.setCursor(Qt.CursorShape.PointingHandCursor)
+        QTimer.singleShot(140, self._rebuild_blur_bg)
 
     def _build_header(self) -> QHBoxLayout:
         row = QHBoxLayout()
-        row.setSpacing(12)
+        row.setSpacing(11)
+
+        # RL 品牌字标：squircle 底板 + 蓝色渐变，和 iOS 图标一样有内高光
+        mark = LogoMark()
+        row.addWidget(mark, 0, Qt.AlignmentFlag.AlignVCenter)
 
         logo = QLabel(APP_TITLE)
-        logo.setStyleSheet(f'color: {TEXT}; font-family: "{FONT_EN}"; font-size: 30px; font-weight: 700;')
-        row.addWidget(logo)
+        logo.setStyleSheet(
+            f"color: {TEXT}; font-family: {FONT_STACK}; font-size: 26px;"
+            ' font-weight: 700; letter-spacing: 0.3px;'
+        )
+        self.logo = logo
+        row.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
 
         ver = QPushButton(f"v{APP_VERSION}")
         ver.setObjectName("Link")
@@ -951,7 +1793,8 @@ class QtMainWindow(QMainWindow):
             f"QPushButton#Link:hover {{ color: {ACCENT}; }}"
         )
         ver.clicked.connect(lambda: self.tabs.set_index(2))
-        row.addWidget(ver, 0, Qt.AlignmentFlag.AlignBottom)
+        self.ver_btn = ver
+        row.addWidget(ver, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
 
         self.update_hint = QPushButton("")
@@ -968,6 +1811,16 @@ class QtMainWindow(QMainWindow):
         self.status_pill = QLabel("●  就绪")
         self.status_pill.setStyleSheet(f"color: {OK}; font-size: 14px; font-weight: 600;")
         row.addWidget(self.status_pill)
+
+        # 主题切换：浅色显示月亮（去深夜），深色显示太阳（回到白天）
+        self.theme_btn = QPushButton()
+        self.theme_btn.setObjectName("Mini")
+        self.theme_btn.setFixedSize(34, 30)
+        self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_btn.setToolTip("切换浅色 / 深色主题")
+        self.theme_btn.clicked.connect(self._toggle_theme)
+        row.addWidget(self.theme_btn)
+        self._sync_theme_button()
         return row
 
     def _build_footer(self) -> QHBoxLayout:
@@ -998,7 +1851,8 @@ class QtMainWindow(QMainWindow):
                 pass
         try:
             t = Toast(self, text, kind, duration)
-            t.move(max(16, self.width() - t.width() - 26), 112)
+            # iOS 26 的提示条落在底部居中，避开左下角的开始识别按钮
+            t.move(int((self.width() - t.width()) / 2), self.height() - t.height() - 26)
             t.show()
             t.raise_()
             self._toast = t
@@ -1015,7 +1869,9 @@ class QtMainWindow(QMainWindow):
         left = QVBoxLayout()
         left.setSpacing(14)
         left.addWidget(self._build_area_card())
-        left.addWidget(self._build_pace_card(), 1)
+        left.addWidget(self._build_pace_card())
+        left.addWidget(self._build_shortcut_card())
+        left.addStretch(1)
 
         right = QVBoxLayout()
         right.setSpacing(14)
@@ -1031,11 +1887,13 @@ class QtMainWindow(QMainWindow):
         card = Card("监控区域")
         card.setFixedWidth(356)
 
-        self.preview_label = QLabel("尚未框选")
+        self.preview_label = QLabel("尚未框选监控区域\n按 F7 或点下方「框选区域」")
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setFixedHeight(82)
+        self.preview_label.setFixedHeight(92)
+        self.preview_label.setWordWrap(True)
         self.preview_label.setStyleSheet(
-            f"background: {SOFT_BG}; border-radius: 12px; color: {FAINT}; font-size: 12px;"
+            f"background: transparent; border: 1px dashed {PAL['PREVIEW_EMPTY']}; border-radius: 14px;"
+            f" color: {FAINT}; font-size: 12px;"
         )
         card.body.addWidget(self.preview_label)
 
@@ -1048,10 +1906,12 @@ class QtMainWindow(QMainWindow):
         b1 = QPushButton("框选区域")
         b1.setObjectName("Ghost")
         b1.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(b1, "mdi6.crop-free")
         b1.clicked.connect(self.select_area)
         b2 = QPushButton("手动输入")
         b2.setObjectName("Ghost")
         b2.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(b2, "mdi6.keyboard-outline")
         b2.clicked.connect(self._manual_area)
         row.addWidget(b1, 1)
         row.addWidget(b2, 1)
@@ -1084,21 +1944,46 @@ class QtMainWindow(QMainWindow):
         self.interval_slider.setValue(int(self.cfg.get("interval_ms")))
         self.interval_slider.valueChanged.connect(self._on_interval)
         card.body.addWidget(self.interval_slider)
+        return card
 
-        more = QPushButton("更多设置")
-        more.setObjectName("Ghost")
-        more.setCursor(Qt.CursorShape.PointingHandCursor)
-        more.clicked.connect(lambda: self.tabs.set_index(2))
-        card.body.addWidget(more)
-        card.body.addStretch(1)
+    def _build_shortcut_card(self) -> QWidget:
+        card = Card("快捷键")
+        self._keycaps = []
+        for key, desc in (
+            (self.hk_toggle, "开始 / 停止识别"),
+            (self.hk_area, "框选监控区域"),
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            k = QLabel(key)
+            k.setStyleSheet(
+                'font-family: "Consolas"; font-size: 12px; font-weight: 700;'
+                f" color: {PAL['KEYCAP_FG']}; background: {PAL['KEYCAP_BG']};"
+                f" border: 1px solid {PAL['KEYCAP_BORDER']}; border-radius: 6px;"
+                " padding: 3px 9px;"
+            )
+            self._keycaps.append(k)
+            row.addWidget(k)
+            d = QLabel(desc)
+            d.setObjectName("Muted")
+            row.addWidget(d)
+            row.addStretch(1)
+            card.body.addLayout(row)
         return card
 
     def _code_style(self, hit: bool = False) -> str:
-        color = OK if hit else "#C3C8D0"
-        bg = OK_SOFT if hit else SOFT_BG
+        if hit:
+            return (
+                f"background: {OK_SOFT}; border: none; border-radius: 20px; color: {OK};"
+                ' font-family: "Consolas"; font-size: 52px; font-weight: 700;'
+                " letter-spacing: 3px;"
+            )
+        # 没抓到之前不铺色块，留一块干净的占位，别让空白变成视觉噪音
         return (
-            f"background: {bg}; border-radius: 16px; color: {color};"
-            ' font-family: "Consolas"; font-size: 52px; font-weight: 700;'
+            f"background: transparent; border: 1px dashed {PAL['CODE_DASH']};"
+            " border-radius: 20px;"
+            f' color: {PAL["CODE_EMPTY"]}; font-family: "Consolas";'
+            " font-size: 52px; font-weight: 700; letter-spacing: 3px;"
         )
 
     def _build_result_card(self) -> QWidget:
@@ -1122,13 +2007,14 @@ class QtMainWindow(QMainWindow):
         self.copy_btn.setObjectName("Ghost")
         self.copy_btn.setFixedWidth(104)
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(self.copy_btn, "mdi6.content-copy")
         self.copy_btn.setEnabled(False)
         self.copy_btn.clicked.connect(self.ctrl.copy_last)
         row.addWidget(self.copy_btn)
         row.addStretch(1)
         self.scan_label = QLabel("扫描 0 次 · 单轮 0 ms")
         self.scan_label.setStyleSheet(
-            f'color: {FAINT}; font-family: "Consolas"; font-size: 11px;'
+            f'color: {FAINT}; font-family: "Consolas"; font-size: 12px;'
         )
         row.addWidget(self.scan_label)
         card.body.addLayout(row)
@@ -1144,23 +2030,27 @@ class QtMainWindow(QMainWindow):
         clear = QPushButton("清空")
         clear.setObjectName("Mini")
         clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(clear, "mdi6.broom", MUTED, 14)
         clear.clicked.connect(self.ctrl.clear_history)
         head.addWidget(clear)
         card.body.addLayout(head)
 
         self.history_scroll = QScrollArea()
         self.history_scroll.setWidgetResizable(True)
-        self.history_scroll.setStyleSheet(
-            f"QScrollArea {{ background: {SOFT_BG}; border-radius: 12px; }}"
+        self.history_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
+        self.history_scroll.setStyleSheet("QScrollArea { background: transparent; }")
         holder = QWidget()
-        holder.setStyleSheet(f"background: {SOFT_BG}; border-radius: 12px;")
+        holder.setStyleSheet("background: transparent;")
+        self.history_holder = holder
         self.history_layout = QVBoxLayout(holder)
         self.history_layout.setContentsMargins(10, 10, 10, 10)
         self.history_layout.setSpacing(8)
-        self.history_empty = QLabel("暂无记录")
+        self.history_empty = QLabel("还没有抓到房间码\n开始识别后，命中的码会按时间排在这里")
         self.history_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.history_empty.setStyleSheet(f"color: {FAINT}; font-size: 12px; padding: 40px;")
+        self.history_empty.setWordWrap(True)
+        self.history_empty.setStyleSheet(f"color: {MUTED}; font-size: 12px; padding: 36px;")
         self.history_layout.addWidget(self.history_empty)
         self.history_layout.addStretch(1)
         self.history_scroll.setWidget(holder)
@@ -1172,25 +2062,54 @@ class QtMainWindow(QMainWindow):
     def _build_about_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(8)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(14)
 
-        title = QLabel(f"{APP_TITLE}  v{APP_VERSION}")
-        title.setStyleSheet(f'font-family: "{FONT_EN}"; font-size: 22px; font-weight: 700; color: {TEXT};')
-        lay.addWidget(title)
+        info = Card("关于")
+        head = SettingRow("mdi6.shield-check-outline", "blue")
+        name = QLabel("RoomLens")
+        name.setStyleSheet(f"color: {TEXT}; font-size: 17px; font-weight: 600;")
+        head.text_col.addWidget(name)
+        tag = QLabel(f"v{APP_VERSION} · 开源免费 · MIT License")
+        tag.setObjectName("Faint")
+        head.text_col.addWidget(tag)
+        info.body.addWidget(head)
 
-        sub = QLabel("屏幕房间码识别 · Windows 10 / 11 · 开源免费 · MIT License")
+        sub = QLabel("屏幕房间码识别 · Windows 10 / 11")
         sub.setObjectName("Muted")
-        lay.addWidget(sub)
+        sub.setContentsMargins(54, 0, 0, 0)
+        info.body.addWidget(sub)
 
-        author = QLabel("作者：Escanorrepo    github.com/Escanorrepo/VALORANT-RoomLens-contributors")
+        author = QLabel("作者 Escanorrepo    github.com/Escanorrepo/VALORANT-RoomLens-contributors")
         author.setObjectName("Muted")
-        lay.addWidget(author)
+        author.setWordWrap(True)
+        author.setContentsMargins(54, 0, 0, 0)
+        info.body.addWidget(author)
 
-        warning = QLabel("本项目完全免费开源，禁止盗卖、转售或付费代下载牟利。")
-        warning.setWordWrap(True)
-        warning.setStyleSheet(f"color: {DANGER}; font-size: 13px; font-weight: 600;")
-        lay.addWidget(warning)
+        warn = QLabel("本项目完全免费开源，禁止盗卖、转售或付费代下载牟利。")
+        warn.setWordWrap(True)
+        warn.setContentsMargins(54, 0, 0, 0)
+        warn.setStyleSheet(f"color: {WARN}; font-size: 13px;")
+        info.body.addWidget(warn)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(54, 0, 0, 0)
+        row.setSpacing(8)
+        gh = QPushButton("打开 GitHub 仓库")
+        gh.setObjectName("Ghost")
+        gh.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(gh, "mdi6.github", MUTED)
+        gh.clicked.connect(lambda: webbrowser.open(f"https://github.com/{DEFAULT_REPO}"))
+        row.addWidget(gh)
+        row.addStretch(1)
+        diag = QPushButton("复制诊断信息")
+        diag.setObjectName("Ghost")
+        diag.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(diag, "mdi6.clipboard-text-outline", MUTED)
+        diag.clicked.connect(self._copy_diag)
+        row.addWidget(diag)
+        info.body.addLayout(row)
+        lay.addWidget(info)
 
         card = Card("使用前须知 · 免责声明")
         box = QTextBrowser()
@@ -1201,20 +2120,6 @@ class QtMainWindow(QMainWindow):
             box.setPlainText("免责声明文本不可用")
         card.body.addWidget(box, 1)
         lay.addWidget(card, 1)
-
-        row = QHBoxLayout()
-        gh = QPushButton("打开 GitHub 仓库")
-        gh.setObjectName("Ghost")
-        gh.setCursor(Qt.CursorShape.PointingHandCursor)
-        gh.clicked.connect(lambda: webbrowser.open(f"https://github.com/{DEFAULT_REPO}"))
-        row.addWidget(gh)
-        row.addStretch(1)
-        diag = QPushButton("复制诊断信息")
-        diag.setObjectName("Ghost")
-        diag.setCursor(Qt.CursorShape.PointingHandCursor)
-        diag.clicked.connect(self._copy_diag)
-        row.addWidget(diag)
-        lay.addLayout(row)
         return page
 
     # ---------------------------------------------------------------- 设置页
@@ -1225,7 +2130,10 @@ class QtMainWindow(QMainWindow):
         outer.setSpacing(10)
 
         scroll = QScrollArea()
+        self.settings_scroll = scroll
         scroll.setWidgetResizable(True)
+        # iOS 风格：滚动条不常驻，滚轮 / 触控板照常滚，靠卡片被裁切暗示还有内容
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         holder = QWidget()
         col = QVBoxLayout(holder)
@@ -1241,25 +2149,30 @@ class QtMainWindow(QMainWindow):
         col.addStretch(1)
         scroll.setWidget(holder)
         outer.addWidget(scroll, 1)
+        # 每个分组最后一行不画分隔线，和 iOS 列表一致
+        for card in holder.findChildren(Card):
+            lay = card.body
+            for i in range(lay.count() - 1, -1, -1):
+                it = lay.itemAt(i)
+                wgt = it.widget() if it else None
+                if isinstance(wgt, SettingRow):
+                    wgt.set_last(True)
+                    break
 
         # 底部操作栏：白底 + 上边框，和可滚动内容明确分开
         bar = QFrame()
+        self.save_bar = bar
         bar.setObjectName("SaveBar")
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        bar.setStyleSheet(
-            f"QFrame#SaveBar {{ background: {CARD}; border: none;"
-            f" border-top: 1px solid {BORDER}; border-bottom-left-radius: 14px;"
-            " border-bottom-right-radius: 14px; }}"
-        )
         bar_lay = QHBoxLayout(bar)
-        bar_lay.setContentsMargins(16, 10, 16, 10)
+        bar_lay.setContentsMargins(16, 4, 16, 8)
         tip = QLabel("改完记得保存，识别中的参数会立即按新值重启。")
         tip.setObjectName("Faint")
         bar_lay.addWidget(tip)
         bar_lay.addStretch(1)
         save = QPushButton("保存设置")
         save.setObjectName("Primary")
-        save.setFixedSize(150, 40)
+        save.setFixedSize(156, 46)
         save.setCursor(Qt.CursorShape.PointingHandCursor)
         save.clicked.connect(self._save_settings)
         bar_lay.addWidget(save)
@@ -1268,10 +2181,10 @@ class QtMainWindow(QMainWindow):
 
     def _settings_engine(self) -> QWidget:
         card = Card("识别引擎")
-        row = QHBoxLayout()
+        row = SettingRow("mdi6.cog-outline", "blue")
         t = QLabel("OCR 引擎")
-        row.addWidget(t)
-        row.addStretch(1)
+        t.setObjectName("RowTitle")
+        row.text_col.addWidget(t)
         self.engine_box = QComboBox()
         self.engine_box.addItem("系统 OCR（最快）", "winocr")
         self.engine_box.addItem("Tesseract（兼容）", "tesseract")
@@ -1280,25 +2193,31 @@ class QtMainWindow(QMainWindow):
         self.engine_box.setCurrentIndex(max(0, idx))
         self.engine_box.setFixedWidth(210)
         self.engine_box.currentIndexChanged.connect(self._refresh_engine_hint)
-        row.addWidget(self.engine_box)
-        card.body.addLayout(row)
+        row.row_layout.addWidget(self.engine_box, 0, Qt.AlignmentFlag.AlignVCenter)
+        card.body.addWidget(row)
 
         self.engine_note = QLabel("")
         self.engine_note.setObjectName("Muted")
         self.engine_note.setWordWrap(True)
+        self.engine_note.setContentsMargins(54, 0, 0, 0)
         card.body.addWidget(self.engine_note)
 
         card.body.addWidget(self._switch_row(
-            "自动复核", "确认后再多扫几帧，发现更准确的码会自动更正", "verify_enabled"))
+            "自动复核", "确认后再多扫几帧，发现更准确的码会自动更正", "verify_enabled",
+            "mdi6.check-decagram-outline", "blue"))
         card.body.addWidget(self._switch_row(
-            "模糊模式", "画面糊、字体发虚时放宽匹配；清晰画面不要开", "fuzzy_mode"))
-        card.body.addWidget(self._spin_row("连续确认帧数", "连续几帧一致才算数，1 最快", "confirm_frames", 1, 5))
+            "模糊模式", "画面糊、字体发虚时放宽匹配；清晰画面不要开", "fuzzy_mode",
+            "mdi6.blur", "purple"))
+        card.body.addWidget(self._spin_row(
+            "连续确认帧数", "连续几帧一致才算数，1 最快", "confirm_frames", 1, 5,
+            icon="mdi6.counter", tint="cyan"))
         return card
 
     def _settings_hotkey(self) -> QWidget:
         card = Card("快捷键")
         card.body.addWidget(self._switch_row(
-            "启用全局热键", "在任何窗口都生效（游戏无边框全屏也有效）", "hotkey_toggle"))
+            "启用全局热键", "在任何窗口都生效（游戏无边框全屏也有效）", "hotkey_toggle",
+            "mdi6.keyboard-outline", "blue"))
         self.hk_toggle_edit = QKeySequenceEdit(QKeySequence(self.hk_toggle))
         self.hk_area_edit = QKeySequenceEdit(QKeySequence(self.hk_area))
         for edit in (self.hk_toggle_edit, self.hk_area_edit):
@@ -1307,67 +2226,84 @@ class QtMainWindow(QMainWindow):
                 f"QKeySequenceEdit {{ background: {CARD}; border: 1px solid {BORDER};"
                 " border-radius: 10px; padding: 4px 8px; }}"
             )
-        card.body.addWidget(self._labeled_row("开始 / 停止", self.hk_toggle_edit))
-        card.body.addWidget(self._labeled_row("框选区域", self.hk_area_edit))
+        card.body.addWidget(self._labeled_row(
+            "开始 / 停止", self.hk_toggle_edit, "mdi6.play-circle-outline", "green"))
+        card.body.addWidget(self._labeled_row(
+            "框选区域", self.hk_area_edit, "mdi6.crop-square", "orange"))
         tip = QLabel("只支持 F1–F12，两个键不能重复。改完点保存生效。")
         tip.setObjectName("Faint")
+        tip.setContentsMargins(54, 0, 0, 0)
         card.body.addWidget(tip)
         return card
 
     def _settings_behavior(self) -> QWidget:
         card = Card("使用行为")
-        card.body.addWidget(self._switch_row("识别后自动复制", "把房间码直接放进剪贴板，进游戏 Ctrl+V", "auto_copy"))
-        card.body.addWidget(self._switch_row("识别成功提示音", "听到一声提示就知道抓到了", "play_sound"))
         card.body.addWidget(self._switch_row(
-            "对截图 / 录屏隐藏本窗口", "防止软件窗口压住监控区域时自己识别自己", "hide_from_capture"))
-        card.body.addWidget(self._switch_row("启动时检查更新", "有新版本在顶栏显示提示", "check_update"))
+            "识别后自动复制", "把房间码直接放进剪贴板，进游戏 Ctrl+V", "auto_copy",
+            "mdi6.content-copy", "blue"))
+        card.body.addWidget(self._switch_row(
+            "识别成功提示音", "听到一声提示就知道抓到了", "play_sound",
+            "mdi6.volume-high", "purple"))
+        card.body.addWidget(self._switch_row(
+            "对截图 / 录屏隐藏本窗口", "防止软件窗口压住监控区域时自己识别自己", "hide_from_capture",
+            "mdi6.eye-off-outline", "gray"))
+        card.body.addWidget(self._switch_row(
+            "启动时检查更新", "有新版本在顶栏显示提示", "check_update",
+            "mdi6.update", "green"))
         card.body.addWidget(self._spin_row(
-            "命中后自动停止（秒）", "0 表示不停止，抓到码就停，适合只上车一次的场景", "auto_stop_after", 0, 120))
+            "命中后自动停止（秒）", "0 表示不停止，抓到码就停，适合只上车一次的场景",
+            "auto_stop_after", 0, 120, icon="mdi6.timer-outline", tint="orange"))
         return card
 
     def _settings_advanced(self) -> QWidget:
         card = Card("高级")
-        card.body.addWidget(self._switch_row("多尺度预处理", "放大 + 锐化再识别，提升小字命中率", "preprocess"))
-        card.body.addWidget(self._spin_row("扫描间隔（毫秒）", "越小越快，也越吃 CPU", "interval_ms", 50, 1000, step=10))
-        card.body.addWidget(self._spin_row("历史保留条数", "超过后自动丢掉最旧的", "history_limit", 10, 200, step=10))
+        card.body.addWidget(self._switch_row(
+            "多尺度预处理", "放大 + 锐化再识别，提升小字命中率", "preprocess",
+            "mdi6.image-multiple-outline", "blue"))
+        card.body.addWidget(self._spin_row(
+            "扫描间隔（毫秒）", "越小越快，也越吃 CPU", "interval_ms", 50, 1000, step=10,
+            icon="mdi6.speedometer", tint="cyan"))
+        card.body.addWidget(self._spin_row(
+            "历史保留条数", "超过后自动丢掉最旧的", "history_limit", 10, 200, step=10,
+            icon="mdi6.history", tint="gray"))
 
-        row = QHBoxLayout()
+        row = SettingRow("mdi6.file-cog-outline", "purple")
         t = QLabel("Tesseract 路径")
-        row.addWidget(t)
-        row.addStretch(1)
+        t.setObjectName("RowTitle")
+        row.text_col.addWidget(t)
         self.tess_edit = QLineEdit(str(self.cfg.get("tesseract_path") or ""))
-        self.tess_edit.setFixedWidth(260)
-        row.addWidget(self.tess_edit)
+        self.tess_edit.setFixedWidth(240)
+        row.row_layout.addWidget(self.tess_edit, 0, Qt.AlignmentFlag.AlignVCenter)
         browse = QPushButton("浏览")
         browse.setObjectName("Ghost")
         browse.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(browse, "mdi6.folder-open-outline", MUTED)
         browse.clicked.connect(self._browse_tesseract)
-        row.addWidget(browse)
-        card.body.addLayout(row)
+        row.row_layout.addWidget(browse, 0, Qt.AlignmentFlag.AlignVCenter)
+        card.body.addWidget(row)
         return card
 
     def _settings_update(self) -> QWidget:
         card = Card("软件更新")
-        row = QHBoxLayout()
-        left = QVBoxLayout()
-        left.setSpacing(2)
+        row = SettingRow("mdi6.cloud-download-outline", "green")
         cur = QLabel(f"当前版本  v{APP_VERSION}")
-        cur.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
+        cur.setStyleSheet(f"color: {TEXT}; font-size: 15px;")
+        row.text_col.addWidget(cur)
         self.ver_latest = QLabel("最新版本：尚未检查")
         self.ver_latest.setObjectName("Faint")
-        left.addWidget(cur)
-        left.addWidget(self.ver_latest)
-        row.addLayout(left, 1)
+        row.text_col.addWidget(self.ver_latest)
         self.btn_check = QPushButton("检查更新")
         self.btn_check.setObjectName("Ghost")
         self.btn_check.setFixedSize(110, 36)
         self.btn_check.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(self.btn_check, "mdi6.autorenew", MUTED)
         self.btn_check.clicked.connect(self._manual_check)
-        row.addWidget(self.btn_check)
-        card.body.addLayout(row)
+        row.row_layout.addWidget(self.btn_check, 0, Qt.AlignmentFlag.AlignVCenter)
+        card.body.addWidget(row)
         note = QLabel("只在启动时自动检查一次，发现新版本才提示；平时不联网、不占带宽。")
         note.setObjectName("Faint")
         note.setWordWrap(True)
+        note.setContentsMargins(54, 0, 0, 0)
         card.body.addWidget(note)
         return card
 
@@ -1381,36 +2317,32 @@ class QtMainWindow(QMainWindow):
         diag = QPushButton("复制诊断信息")
         diag.setObjectName("Ghost")
         diag.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(diag, "mdi6.clipboard-text-outline", MUTED)
         diag.clicked.connect(self._copy_diag)
         row.addWidget(diag)
         folder = QPushButton("打开配置目录")
         folder.setObjectName("Ghost")
         folder.setCursor(Qt.CursorShape.PointingHandCursor)
+        _set_btn_icon(folder, "mdi6.folder-outline", MUTED)
         folder.clicked.connect(self._open_data_dir)
         row.addWidget(folder)
         row.addStretch(1)
         card.body.addLayout(row)
         return card
 
-    def _switch_row(self, title: str, desc: str, key: str) -> QWidget:
-        row = QFrame()
-        row.setStyleSheet("background: transparent;")
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(0, 4, 0, 4)
-        lay.setSpacing(12)
-        left = QVBoxLayout()
-        left.setSpacing(2)
+    def _switch_row(self, title: str, desc: str, key: str,
+                    icon: str = "", tint: str = "blue") -> QWidget:
+        row = SettingRow(icon, tint)
         t = QLabel(title)
-        t.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
-        left.addWidget(t)
+        t.setObjectName("RowTitle")
+        row.text_col.addWidget(t)
         d = QLabel(desc)
         d.setObjectName("Faint")
         d.setWordWrap(True)
-        left.addWidget(d)
-        lay.addLayout(left, 1)
+        row.text_col.addWidget(d)
         sw = Switch(bool(self.cfg.get(key)))
         sw.setObjectName(f"sw_{key}")
-        lay.addWidget(sw)
+        row.row_layout.addWidget(sw, 0, Qt.AlignmentFlag.AlignVCenter)
         return row
 
     def _switch_by_key(self, key: str) -> Switch | None:
@@ -1419,20 +2351,15 @@ class QtMainWindow(QMainWindow):
         return None
 
     def _spin_row(self, title: str, desc: str, key: str, lo: int, hi: int,
-                  step: int = 1) -> QWidget:
-        row = QFrame()
-        row.setStyleSheet("background: transparent;")
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(0, 4, 0, 4)
-        left = QVBoxLayout()
-        left.setSpacing(2)
+                  step: int = 1, icon: str = "", tint: str = "blue") -> QWidget:
+        row = SettingRow(icon, tint)
         t = QLabel(title)
-        t.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
-        left.addWidget(t)
+        t.setObjectName("RowTitle")
+        row.text_col.addWidget(t)
         d = QLabel(desc)
         d.setObjectName("Faint")
-        left.addWidget(d)
-        lay.addLayout(left, 1)
+        d.setWordWrap(True)
+        row.text_col.addWidget(d)
         spin = QSpinBox()
         spin.setRange(lo, hi)
         spin.setSingleStep(step)
@@ -1441,7 +2368,7 @@ class QtMainWindow(QMainWindow):
         spin.setFixedHeight(36)
         spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         spin.setObjectName(f"spin_{key}")
-        lay.addWidget(spin)
+        row.row_layout.addWidget(spin, 0, Qt.AlignmentFlag.AlignVCenter)
         return row
 
     def _spin_by_key(self, key: str) -> QSpinBox | None:
@@ -1449,15 +2376,13 @@ class QtMainWindow(QMainWindow):
             return sp
         return None
 
-    def _labeled_row(self, title: str, widget: QWidget) -> QWidget:
-        row = QFrame()
-        row.setStyleSheet("background: transparent;")
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(0, 4, 0, 4)
+    def _labeled_row(self, title: str, widget: QWidget,
+                     icon: str = "", tint: str = "blue") -> QWidget:
+        row = SettingRow(icon, tint)
         t = QLabel(title)
-        t.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
-        lay.addWidget(t, 1)
-        lay.addWidget(widget)
+        t.setObjectName("RowTitle")
+        row.text_col.addWidget(t)
+        row.row_layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
         return row
 
     def _browse_tesseract(self) -> None:
@@ -1593,10 +2518,8 @@ class QtMainWindow(QMainWindow):
 
     def _history_row(self, at: str, code: str, prepend: bool = False) -> None:
         row = QFrame()
-        row.setStyleSheet(
-            "QFrame { background: #FFFFFF; border: 1px solid #EEF1F5; border-radius: 10px; }"
-            "QFrame:hover { background: #F7FAFF; border-color: #D8E6FF; }"
-        )
+        row.setObjectName("HistRow")
+        row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QHBoxLayout(row)
         lay.setContentsMargins(12, 8, 10, 8)
         lay.setSpacing(10)
@@ -1633,11 +2556,14 @@ class QtMainWindow(QMainWindow):
     def on_preview(self, img: Image.Image) -> None:
         try:
             w, h = img.size
-            scale = min(300 / max(1, w), 82 / max(1, h), 4)
+            scale = min(300 / max(1, w), 86 / max(1, h), 4)
             nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
             resized = img.convert("RGB").resize((nw, nh), Image.Resampling.BILINEAR)
             data = resized.tobytes("raw", "RGB")
             qimg = QImage(data, nw, nh, nw * 3, QImage.Format.Format_RGB888).copy()
+            self.preview_label.setStyleSheet(
+                f"background: {PAL['PREVIEW_BG']}; border: none; border-radius: 14px;"
+            )
             self.preview_label.setPixmap(QPixmap.fromImage(qimg))
         except Exception:
             pass
