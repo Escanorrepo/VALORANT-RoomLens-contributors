@@ -1,0 +1,98 @@
+"""RapidOCR 组件的按需安装。
+
+安装包故意不带 rapidocr / onnxruntime / numpy（约 200 MB），
+用户第一次把引擎切到 RapidOCR 时，才从 GitHub Release 下载压缩包，
+解到 %APPDATA%\\RoomCodeReader\\engines\\rapidocr，之后加进 sys.path。
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import urllib.request
+import zipfile
+
+ASSET = "RapidOCR-pack.zip"
+REPO = "Escanorrepo/VALORANT-RoomLens-contributors"
+URL = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
+APPROX_MB = 90
+
+
+def vendor_dir() -> str:
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "RoomCodeReader", "engines", "rapidocr")
+
+
+def installed() -> bool:
+    return os.path.isdir(os.path.join(vendor_dir(), "rapidocr_onnxruntime"))
+
+
+def activate() -> None:
+    """把用户目录插到 sys.path 最前面，重复调用无副作用。"""
+    d = vendor_dir()
+    if installed() and d not in sys.path:
+        sys.path.insert(0, d)
+
+
+def available() -> bool:
+    activate()
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+def download(on_progress=None) -> str:
+    """下载组件包，返回本地 zip 路径；on_progress(已下载字节, 总字节)。"""
+    tmp = tempfile.mkdtemp(prefix="roomlens-rapid-")
+    dst = os.path.join(tmp, ASSET)
+    req = urllib.request.Request(URL, headers={"User-Agent": "RoomLens"})
+    with urllib.request.urlopen(req, timeout=30) as resp, open(dst, "wb") as fh:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = resp.read(256 * 1024)
+            if not chunk:
+                break
+            fh.write(chunk)
+            done += len(chunk)
+            if on_progress:
+                on_progress(done, total)
+    if not os.path.isfile(dst) or os.path.getsize(dst) < 1024 * 1024:
+        raise RuntimeError("下载的组件包不完整，请重试")
+    return dst
+
+
+def install(zip_path: str) -> None:
+    """解压到临时目录，校验结构后再替换正式目录，避免半截安装。"""
+    tmp = tempfile.mkdtemp(prefix="roomlens-rapid-x-")
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            for name in zf.namelist():
+                norm = name.replace("\\", "/")
+                if norm.startswith("/") or ".." in norm.split("/"):
+                    raise ValueError("组件包内容异常")
+            zf.extractall(tmp)
+
+        root = tmp
+        if not os.path.isdir(os.path.join(root, "rapidocr_onnxruntime")):
+            subs = [p for p in os.listdir(root) if os.path.isdir(os.path.join(root, p))]
+            if len(subs) == 1 and os.path.isdir(os.path.join(root, subs[0], "rapidocr_onnxruntime")):
+                root = os.path.join(root, subs[0])
+            else:
+                raise ValueError("组件包结构不对，缺少 rapidocr_onnxruntime")
+
+        dest = vendor_dir()
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest, ignore_errors=True)
+        shutil.move(root, dest)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def remove() -> None:
+    shutil.rmtree(vendor_dir(), ignore_errors=True)

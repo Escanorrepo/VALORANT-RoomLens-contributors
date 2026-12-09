@@ -6,7 +6,7 @@
 ; 与绿色版 zip 行为一致；卸载项写在 HKCU。
 
 #define AppName "RoomLens"
-#define AppVersion "1.1.7"
+#define AppVersion "1.1.8"
 #define AppPublisher "Escanorrepo"
 #define AppURL "https://github.com/Escanorrepo/VALORANT-RoomLens-contributors"
 #define AppExe "RoomLens.exe"
@@ -61,3 +61,5 @@ Filename: "{app}\{#AppExe}"; Description: "立即运行 {#AppName}"; Flags: nowa
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+
+

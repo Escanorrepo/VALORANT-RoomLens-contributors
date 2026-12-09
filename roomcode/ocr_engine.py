@@ -461,14 +461,17 @@ class RapidOcrEngine(OcrEngine):
 
     @property
     def ready(self) -> bool:
-        try:
-            import rapidocr_onnxruntime  # noqa: F401
+        from . import rapidocr_support as rapid
+
+        if rapid.available():
             return True
-        except Exception as e:  # pragma: no cover
-            self._error = str(e)
-            return False
+        self._error = "未安装 RapidOCR 组件"
+        return False
 
     def recognize(self, img: Image.Image) -> str:
+        from . import rapidocr_support as rapid
+
+        rapid.activate()
         try:
             from rapidocr_onnxruntime import RapidOCR
         except Exception:
@@ -492,7 +495,14 @@ class RapidOcrEngine(OcrEngine):
                     return ""
                 parts = []
                 for item in result:
-                    if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    if not isinstance(item, (list, tuple)) or len(item) < 2:
+                        continue
+                    # 新版返回 [文本, 置信度]，旧版返回 [框, 文本, 置信度]
+                    if len(item) >= 3:
+                        parts.append(str(item[1]))
+                    elif isinstance(item[1], (int, float)):
+                        parts.append(str(item[0]))
+                    else:
                         parts.append(str(item[1]))
                 return "\n".join(parts)
             except Exception:
@@ -531,12 +541,11 @@ def engine_status(name: str, tesseract_path: str = "") -> tuple[bool, str]:
             return True, "系统 OCR 就绪（约 0.015 秒/轮，最快）"
         return False, "系统 OCR 不可用，可改用 Tesseract 引擎"
     if name == "rapidocr":
-        try:
-            import rapidocr_onnxruntime  # noqa: F401
+        from . import rapidocr_support as rapid
 
+        if rapid.available():
             return True, "RapidOCR 就绪（高精度）"
-        except Exception:
-            return False, "未安装 RapidOCR，可改用 Tesseract 引擎"
+        return False, "未安装 RapidOCR 组件，可在设置里一键下载"
     p = find_tesseract(tesseract_path)
     if p:
         return True, "Tesseract 就绪（约 0.25 秒/次）"

@@ -75,7 +75,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__ as APP_VERSION
-from . import clipboard, glass, winhide
+from . import clipboard, glass, rapidocr_support, winhide
 from .assets import icon_file
 from .config import APP_TITLE, Config, data_dir
 from .controller import Controller
@@ -94,12 +94,12 @@ FONT_STACK = '"Segoe UI Variable", "Microsoft YaHei UI", "Segoe UI"'
 # 两套配色都按「设计 token」组织，QSS 由 build_qss 统一生成，切换主题只换字典。
 # 深色参考 Adobe 系列（#1E1E1E 底 / #252526 面板 / #E6E6E6 字）和 OBS（冷灰 + 高亮蓝）。
 LIGHT = {
-    "BG": "qradialgradient(cx:0.12, cy:-0.18, radius:1.7, fx:0.12, fy:-0.18, stop:0 #FFFFFF, stop:0.28 #EAF3FF, stop:0.66 #C6DAF6, stop:1 #A6C1EA)",
+    "BG": "qradialgradient(cx:0.12, cy:-0.18, radius:1.7, fx:0.12, fy:-0.18, stop:0 #FFFFFF, stop:0.28 #FAFCFF, stop:0.66 #ECF3FC, stop:1 #DEE9F7)",
     "BG_STOPS": [
         (0.00, (255, 255, 255)),
-        (0.28, (234, 243, 255)),
-        (0.66, (198, 218, 246)),
-        (1.00, (166, 193, 234)),
+        (0.28, (250, 252, 255)),
+        (0.66, (236, 243, 252)),
+        (1.00, (222, 233, 247)),
     ],
     "BG_CENTER": (0.12, -0.18),
     "BG_RADIUS": 1.7,
@@ -112,8 +112,16 @@ LIGHT = {
     "ACCENT": "#007AFF",
     "ACCENT_HOVER": "#0066CC",
     "ACCENT_PRESS": "#0059B3",
+    # 主按钮：顶部一道细高光 + 纯色主体，比三段渐变干净，不会出现塑料色带
+    "BTN_TOP": "#2E90FF",
+    "BTN": "#007AFF",
+    "BTN_HOVER_TOP": "#5AA4FF",
+    "BTN_HOVER": "#1A88FF",
+    "BTN_PRESS": "#0062CC",
+    "GHOST_BG": "rgba(255, 255, 255, 168)",
+    "GHOST_HOVER": "rgba(255, 255, 255, 228)",
     "OK": "#22A552",
-    "OK_SOFT": "#EAF7EF",
+    "OK_SOFT": "rgba(52, 199, 89, 10)",
     "WARN": "#D97706",
     "DANGER": "#FF3B30",
     "SOFT_BG": "#F4F5F8",
@@ -134,7 +142,7 @@ LIGHT = {
     "STOP": "#2B303B",
     "STOP_HOVER": "#3A4150",
     "STOP_PRESS": "#22262F",
-    "SHADOW": "24, 45, 88, 52",
+    "SHADOW": "30, 48, 86, 22",
     "SEG_TRACK": "#EAECF1",
     "SEG_THUMB": "#FFFFFF",
     "SWITCH_OFF": "#D6DAE1",
@@ -150,7 +158,7 @@ LIGHT = {
     "TOAST_ERR_BG": "#FFEDEC",
     "TITLEBAR": "#F7FAFF",
     # Liquid Glass：卡片自绘用的分层颜色（填充 / 顶部高光 / 描边 / 底部暗边）
-    "GLASS_FILL": (255, 255, 255, 112),
+    "GLASS_FILL": (255, 255, 255, 124),
     "GLASS_TOP": (255, 255, 255, 86),
     "GLASS_EDGE": (255, 255, 255, 190),
     "GLASS_SHADE": (70, 110, 180, 36),
@@ -159,10 +167,10 @@ LIGHT = {
     "EDGE_LINE": (186, 202, 228, 205),
     "EDGE_QSS": "rgba(186, 202, 228, 205)",
     "AURORA": [
-        (0.04, -0.06, 0.86, (96, 170, 255, 96)),
-        (0.94, 0.10, 0.68, (152, 132, 255, 66)),
-        (0.30, 1.08, 0.74, (58, 130, 242, 80)),
-        (0.78, 0.66, 0.52, (176, 156, 255, 38)),
+        (0.04, -0.06, 0.86, (96, 170, 255, 44)),
+        (0.94, 0.10, 0.68, (152, 132, 255, 28)),
+        (0.30, 1.08, 0.74, (58, 130, 242, 36)),
+        (0.78, 0.66, 0.52, (176, 156, 255, 18)),
     ],
     "CARD_DISP": [
         (0.00, (120, 200, 255, 70)),
@@ -181,11 +189,11 @@ LIGHT = {
 }
 
 DARK = {
-    "BG": "qradialgradient(cx:0.12, cy:-0.18, radius:1.7, fx:0.12, fy:-0.18, stop:0 #46536A, stop:0.30 #29313D, stop:1 #12161C)",
+    "BG": "qradialgradient(cx:0.12, cy:-0.18, radius:1.7, fx:0.12, fy:-0.18, stop:0 #3A4252, stop:0.30 #22262E, stop:1 #101216)",
     "BG_STOPS": [
-        (0.00, (70, 83, 106)),
-        (0.30, (41, 49, 61)),
-        (1.00, (18, 22, 28)),
+        (0.00, (58, 66, 82)),
+        (0.30, (34, 38, 46)),
+        (1.00, (16, 18, 22)),
     ],
     "BG_CENTER": (0.12, -0.18),
     "BG_RADIUS": 1.7,
@@ -198,8 +206,15 @@ DARK = {
     "ACCENT": "#3D8BFD",
     "ACCENT_HOVER": "#5AA0FF",
     "ACCENT_PRESS": "#2F79E8",
+    "BTN_TOP": "#3D9BFF",
+    "BTN": "#0A84FF",
+    "BTN_HOVER_TOP": "#63B0FF",
+    "BTN_HOVER": "#1E8CFF",
+    "BTN_PRESS": "#006FDD",
+    "GHOST_BG": "rgba(255, 255, 255, 20)",
+    "GHOST_HOVER": "rgba(255, 255, 255, 38)",
     "OK": "#4ADE80",
-    "OK_SOFT": "#17392A",
+    "OK_SOFT": "rgba(48, 209, 88, 24)",
     "WARN": "#FBBF24",
     "DANGER": "#F87171",
     "SOFT_BG": "#20242C",
@@ -235,18 +250,18 @@ DARK = {
     "TOAST_WARN_BG": "#3A2E12",
     "TOAST_ERR_BG": "#3B1D1D",
     "TITLEBAR": "#1A1E25",
-    "GLASS_FILL": (29, 37, 49, 112),
-    "GLASS_TOP": (255, 255, 255, 20),
-    "GLASS_EDGE": (255, 255, 255, 42),
+    "GLASS_FILL": (46, 54, 68, 148),
+    "GLASS_TOP": (255, 255, 255, 26),
+    "GLASS_EDGE": (255, 255, 255, 52),
     "GLASS_SHADE": (0, 0, 0, 76),
-    "GLASS_HI": "#353C4A",
-    "GLASS_LO": "#262C36",
-    "EDGE_LINE": (78, 88, 105, 215),
-    "EDGE_QSS": "rgba(78, 88, 105, 215)",
+    "GLASS_HI": "#3A4250",
+    "GLASS_LO": "#2A303B",
+    "EDGE_LINE": (88, 100, 120, 225),
+    "EDGE_QSS": "rgba(88, 100, 120, 225)",
     "AURORA": [
-        (0.04, -0.06, 0.88, (52, 118, 234, 138)),
-        (0.94, 0.06, 0.70, (122, 70, 212, 84)),
-        (0.32, 1.08, 0.76, (26, 78, 172, 110)),
+        (0.04, -0.06, 0.88, (52, 118, 234, 70)),
+        (0.94, 0.06, 0.70, (122, 70, 212, 42)),
+        (0.32, 1.08, 0.76, (26, 78, 172, 58)),
     ],
     "CARD_DISP": [
         (0.00, (96, 184, 255, 88)),
@@ -315,6 +330,7 @@ QWidget {{
     color: {p['TEXT']};
 }}
 QMainWindow, QWidget#Root {{ background: transparent; }}
+QWidget#Page {{ background: transparent; }}
 QFrame#Card {{
     background: transparent;
     border: none;
@@ -349,22 +365,19 @@ QLabel#Faint {{ color: {p['FAINT']}; font-size: 12px; }}
 QLabel#CardTitle {{ color: {p['MUTED']}; font-size: 12px; font-weight: 600; letter-spacing: 0.6px; }}
 QLabel#SectionTitle {{ color: {p['TEXT']}; font-size: 15px; font-weight: 600; }}
 QPushButton#Primary {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 {p['ACCENT_HOVER']}, stop:0.55 {p['ACCENT']}, stop:1 {p['ACCENT_PRESS']});
+    background: {p['BTN']};
     color: #FFFFFF;
-    border: 1px solid rgba(255, 255, 255, 30%);
+    border: 1px solid rgba(255, 255, 255, 24%);
     border-radius: 23px;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 600;
 }}
 QPushButton#Primary:hover {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #3F9BFF, stop:0.55 {p['ACCENT_HOVER']}, stop:1 {p['ACCENT']});
+    background: {p['BTN_HOVER']};
 }}
 QPushButton#Primary:pressed {{
-    background: {p['ACCENT_PRESS']};
-    padding-top: 2px;
-    padding-bottom: 0px;
+    background: {p['BTN_PRESS']};
+    border-color: rgba(255, 255, 255, 18%);
 }}
 /* 停止是常规动作，不该用危险红；红色只留给真正的错误 */
 QPushButton#Primary[role="stop"] {{
@@ -378,38 +391,33 @@ QPushButton#Primary[role="stop"]:hover {{
 }}
 QPushButton#Primary[role="stop"]:pressed {{ background: #1E222A; }}
 QPushButton#Ghost {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0.00 {p['GLASS_HI']}, stop:0.46 {p['GLASS_LO']}, stop:1.00 {p['GLASS_LO']});
+    background: {p['GHOST_BG']};
     border: 1px solid {p['EDGE_QSS']};
-    border-top-color: rgba(255, 255, 255, 62%);
-    border-radius: 16px;
+    border-radius: 15px;
     color: {p['TEXT']};
     font-size: 13px;
     font-weight: 500;
     padding: 7px 16px;
 }}
 QPushButton#Ghost:hover {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0.00 {p['GLASS_HI']}, stop:0.46 {p['GLASS_HI']}, stop:1.00 {p['GLASS_LO']});
+    background: {p['GHOST_HOVER']};
     border-color: {p['HIST_HOVER_BORDER']};
 }}
 QPushButton#Ghost:pressed {{
     background: {p['PRESS']};
-    padding-top: 8px;
-    padding-bottom: 6px;
+    border-color: {p['EDGE_QSS']};
 }}
 QPushButton#Ghost:disabled {{ color: {p['DISABLED']}; border-color: {p['DISABLED_BORDER']}; }}
 QPushButton#Mini {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0.00 {p['GLASS_HI']}, stop:1.00 {p['GLASS_LO']});
+    background: {p['GHOST_BG']};
     border: 1px solid {p['EDGE_QSS']};
-    border-radius: 12px;
+    border-radius: 11px;
     color: {p['TEXT']};
     font-size: 12px;
     padding: 3px 10px;
 }}
-QPushButton#Mini:hover {{ background: {p['GLASS_HI']}; border-color: {p['HIST_HOVER_BORDER']}; }}
-QPushButton#Mini:pressed {{ background: {p['PRESS']}; padding-top: 4px; padding-bottom: 2px; }}
+QPushButton#Mini:hover {{ background: {p['GHOST_HOVER']}; border-color: {p['HIST_HOVER_BORDER']}; }}
+QPushButton#Mini:pressed {{ background: {p['PRESS']}; }}
 QPushButton#Link {{
     background: transparent;
     border: none;
@@ -452,6 +460,7 @@ QSlider::handle:horizontal {{
 QSlider::handle:horizontal:hover {{ background: {p['ACCENT_HOVER']}; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
+QStackedWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
 QScrollBar::handle:vertical {{ background: {p['SCROLL']}; border-radius: 4px; min-height: 32px; }}
 QScrollBar::handle:vertical:hover {{ background: {p['SCROLL_HOVER']}; }}
@@ -1013,6 +1022,29 @@ class DownloadThread(QThread):
         self.done.emit(bool(ok), self._dest if ok else "")
 
 
+class RapidInstallThread(QThread):
+    """后台下载并安装 RapidOCR 组件，进度回 UI。"""
+
+    progress = Signal(int, int)
+    done = Signal()
+    failed = Signal(str)
+
+    def run(self) -> None:
+        try:
+            path = rapidocr_support.download(lambda done, total: self.progress.emit(done, total))
+            rapidocr_support.install(path)
+            rapidocr_support.activate()
+            try:
+                import os
+
+                os.remove(path)
+            except OSError:
+                pass
+            self.done.emit()
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc)[:200] or exc.__class__.__name__)
+
+
 class UpdateDialog(QDialog):
     """发现新版本：说明更新内容，一键下载并安装，可跳过该版本。"""
 
@@ -1497,6 +1529,9 @@ class QtMainWindow(QMainWindow):
             aurora.setGeometry(root.rect())
             aurora.lower()
             self._schedule_blur_bg()
+        fade = getattr(self, "_crossfade", None)
+        if fade is not None:
+            fade.setGeometry(0, 0, self.width(), self.height())
         self._toast_reposition()
 
     def _schedule_blur_bg(self) -> None:
@@ -1583,49 +1618,54 @@ class QtMainWindow(QMainWindow):
         self._switch_theme("light" if self._theme == "dark" else "dark")
 
     def _switch_theme(self, name: str) -> None:
-        """淡出 → 换配色 → 淡入。中间不落到全透明，避免闪一下黑底。"""
+        """交叉淡变：先把当前界面截一张盖上来，换完配色再让旧图淡出。
+
+        视觉上是一层旧皮慢慢透出新皮，不会出现换色那一下的生硬闪光。
+        截图只抓一帧，320ms 的淡出由 GPU 合成，开销可以忽略。
+        """
         if self._theming or name == self._theme:
             return
         self._theming = True
+
+        shot = self.grab()
+        overlay = QLabel(self)
+        overlay.setObjectName("Crossfade")
+        overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        overlay.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        overlay.setPixmap(shot)
+        overlay.setGeometry(0, 0, self.width(), self.height())
+        overlay.show()
+        overlay.raise_()
+        self._crossfade = overlay
+
         apply_palette(name)
         self._theme = name
         self.cfg.set("theme", name)
+        self.setStyleSheet(QSS)
+        self._restyle_dynamic()
+        self._refresh_icons()
+        glass.tint_titlebar(self, PAL["TITLEBAR"])
+        glass.tint_titlebar_text(self, TEXT)
+        glass.set_dark_mode(self, name == "dark")
+        self._sync_theme_button()
+        self.update()
 
-        eff = QGraphicsOpacityEffect(self.centralWidget())
-        self.centralWidget().setGraphicsEffect(eff)
-        out = QPropertyAnimation(eff, b"opacity", self)
-        out.setDuration(150)
-        out.setStartValue(1.0)
-        out.setEndValue(0.62)
-        out.setEasingCurve(QEasingCurve.Type.InCubic)
-        self._theme_out = out
-
-        def paint() -> None:
-            self.setStyleSheet(QSS)
-            self._restyle_dynamic()
-            self._refresh_icons()
-            glass.tint_titlebar(self, PAL["TITLEBAR"])
-            glass.tint_titlebar_text(self, TEXT)
-            glass.set_dark_mode(self, name == "dark")
-            self._sync_theme_button()
-
-        def fade_in() -> None:
-            inn = QPropertyAnimation(eff, b"opacity", self)
-            inn.setDuration(240)
-            inn.setStartValue(0.62)
-            inn.setEndValue(1.0)
-            inn.setEasingCurve(QEasingCurve.Type.OutCubic)
-            inn.finished.connect(self._theme_done)
-            self._theme_in = inn
-            inn.start()
-
-        out.finished.connect(paint)
-        out.finished.connect(lambda: QTimer.singleShot(0, fade_in))
-        out.start()
+        eff = QGraphicsOpacityEffect(overlay)
+        overlay.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity", self)
+        anim.setDuration(320)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        anim.finished.connect(self._theme_done)
+        self._theme_anim = anim
+        anim.start()
 
     def _theme_done(self) -> None:
         try:
-            self.centralWidget().setGraphicsEffect(None)
+            if self._crossfade is not None:
+                self._crossfade.deleteLater()
+                self._crossfade = None
         except Exception:
             pass
         self._theming = False
@@ -1642,8 +1682,8 @@ class QtMainWindow(QMainWindow):
         """QSS 管不到、代码里直接 setStyleSheet 过的控件，在这里统一重刷。"""
         try:
             self.logo.setStyleSheet(
-                f"color: {TEXT}; font-family: {FONT_STACK}; font-size: 26px;"
-                ' font-weight: 700; letter-spacing: 0.3px;'
+                f"color: {TEXT}; font-family: {FONT_STACK}; font-size: 24px;"
+                ' font-weight: 600; letter-spacing: 0.2px;'
             )
         except Exception:
             pass
@@ -1746,7 +1786,7 @@ class QtMainWindow(QMainWindow):
         lay.setSpacing(12)
 
         lay.addLayout(self._build_header())
-        self.tabs = SegmentedTabs(["识别", "关于", "更多设置"])
+        self.tabs = SegmentedTabs(["识别", "关于", "更多设置"], seg_width=160, seg_height=40)
         self.tabs.changed.connect(self._switch_page)
         lay.addWidget(self.tabs, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -1778,8 +1818,8 @@ class QtMainWindow(QMainWindow):
 
         logo = QLabel(APP_TITLE)
         logo.setStyleSheet(
-            f"color: {TEXT}; font-family: {FONT_STACK}; font-size: 26px;"
-            ' font-weight: 700; letter-spacing: 0.3px;'
+            f"color: {TEXT}; font-family: {FONT_STACK}; font-size: 24px;"
+            ' font-weight: 600; letter-spacing: 0.2px;'
         )
         self.logo = logo
         row.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1974,16 +2014,17 @@ class QtMainWindow(QMainWindow):
     def _code_style(self, hit: bool = False) -> str:
         if hit:
             return (
-                f"background: {OK_SOFT}; border: none; border-radius: 20px; color: {OK};"
-                ' font-family: "Consolas"; font-size: 52px; font-weight: 700;'
-                " letter-spacing: 3px;"
+                f"background: transparent; border: none; border-radius: 20px; color: {OK};"
+                ' font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI";'
+                " font-size: 46px; font-weight: 600;"
+                " letter-spacing: 2px;"
             )
         # 没抓到之前不铺色块，留一块干净的占位，别让空白变成视觉噪音
         return (
             f"background: transparent; border: 1px dashed {PAL['CODE_DASH']};"
             " border-radius: 20px;"
-            f' color: {PAL["CODE_EMPTY"]}; font-family: "Consolas";'
-            " font-size: 52px; font-weight: 700; letter-spacing: 3px;"
+            f' color: {PAL["CODE_EMPTY"]}; font-family: "Segoe UI Variable Display", "Segoe UI";'
+            " font-size: 46px; font-weight: 600; letter-spacing: 2px;"
         )
 
     def _build_result_card(self) -> QWidget:
@@ -2125,6 +2166,8 @@ class QtMainWindow(QMainWindow):
     # ---------------------------------------------------------------- 设置页
     def _build_settings_page(self) -> QWidget:
         page = QWidget()
+        page.setObjectName("Page")
+        page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(10)
@@ -2201,6 +2244,25 @@ class QtMainWindow(QMainWindow):
         self.engine_note.setWordWrap(True)
         self.engine_note.setContentsMargins(54, 0, 0, 0)
         card.body.addWidget(self.engine_note)
+
+        self.rapid_row = QWidget()
+        self.rapid_row.setObjectName("Page")
+        rl = QHBoxLayout(self.rapid_row)
+        rl.setContentsMargins(54, 2, 0, 6)
+        rl.setSpacing(10)
+        self.rapid_install_btn = QPushButton(
+            f"下载高精度组件（约 {rapidocr_support.APPROX_MB} MB）"
+        )
+        self.rapid_install_btn.setObjectName("Ghost")
+        self.rapid_install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rapid_install_btn.clicked.connect(self._install_rapid)
+        self.rapid_note = QLabel("只下一次，装在当前用户目录")
+        self.rapid_note.setObjectName("Faint")
+        rl.addWidget(self.rapid_install_btn)
+        rl.addWidget(self.rapid_note)
+        rl.addStretch(1)
+        card.body.addWidget(self.rapid_row)
+        self.rapid_row.setVisible(False)
 
         card.body.addWidget(self._switch_row(
             "自动复核", "确认后再多扫几帧，发现更准确的码会自动更正", "verify_enabled",
@@ -2720,6 +2782,54 @@ class QtMainWindow(QMainWindow):
             self.engine_note.setStyleSheet(
                 f"color: {MUTED if ok else DANGER}; font-size: 12px;"
             )
+        if hasattr(self, "status_pill"):
+            self.status_pill.setText("●  就绪" if ok else "●  不可用")
+            self.status_pill.setStyleSheet(
+                f"color: {OK if ok else DANGER}; font-size: 14px; font-weight: 600;"
+            )
+        if hasattr(self, "rapid_row"):
+            need = name == "rapidocr" and not ok
+            self.rapid_row.setVisible(need)
+            if not need and getattr(self, "_rapid_thread", None) is None:
+                self.rapid_install_btn.setEnabled(True)
+                self.rapid_install_btn.setText(
+                    f"下载高精度组件（约 {rapidocr_support.APPROX_MB} MB）"
+                )
+                self.rapid_note.setText("只下一次，装在当前用户目录")
+
+    def _install_rapid(self) -> None:
+        if getattr(self, "_rapid_thread", None) is not None:
+            return
+        self.rapid_install_btn.setEnabled(False)
+        self.rapid_install_btn.setText("正在下载 0%")
+        self.rapid_note.setText("下载完自动解压，不用重启")
+        t = RapidInstallThread(self)
+        t.progress.connect(self._on_rapid_progress)
+        t.done.connect(self._on_rapid_done)
+        t.failed.connect(self._on_rapid_failed)
+        self._rapid_thread = t
+        t.start()
+
+    def _on_rapid_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            self.rapid_install_btn.setText(f"正在下载 {int(done * 100 / total)}%")
+        else:
+            self.rapid_install_btn.setText(f"正在下载 {done // 1048576} MB")
+
+    def _on_rapid_done(self) -> None:
+        self._rapid_thread = None
+        self.rapid_install_btn.setEnabled(True)
+        self.rapid_install_btn.setText("安装完成，正在检测…")
+        self.rapid_note.setText("组件已装好，引擎可以直接用了")
+        self.show_toast("RapidOCR 组件已安装", "ok")
+        self._refresh_engine_hint()
+
+    def _on_rapid_failed(self, msg: str) -> None:
+        self._rapid_thread = None
+        self.rapid_install_btn.setEnabled(True)
+        self.rapid_install_btn.setText("下载失败，点这里重试")
+        self.rapid_note.setText(msg)
+        self.show_toast("组件下载失败，检查网络后重试", "error")
 
     def _save_settings(self) -> None:
         old_toggle, old_area = self.hk_toggle, self.hk_area
