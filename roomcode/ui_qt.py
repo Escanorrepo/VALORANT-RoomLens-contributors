@@ -1472,6 +1472,7 @@ class QtMainWindow(QMainWindow):
             "copied": self.on_copied,
             "start_failed": self.on_start_failed,
             "hotkey_area": self.select_area,
+            "live_info": self.on_live_info,
         })
 
         self._build_ui()
@@ -1723,6 +1724,14 @@ class QtMainWindow(QMainWindow):
         except Exception:
             pass
         try:
+            pix = self.live_preview.pixmap()
+            self.live_preview.setStyleSheet(
+                self._live_preview_style(pix is not None and not pix.isNull())
+            )
+            self.live_status.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+        except Exception:
+            pass
+        try:
             self.history_scroll.setStyleSheet("QScrollArea { background: transparent; }")
             self.history_holder.setStyleSheet("background: transparent;")
             self.history_empty.setStyleSheet(
@@ -1902,26 +1911,178 @@ class QtMainWindow(QMainWindow):
     # ---------------------------------------------------------------- 识别页
     def _build_main_page(self) -> QWidget:
         page = QWidget()
-        lay = QHBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(14)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(12)
 
-        left = QVBoxLayout()
-        left.setSpacing(14)
-        left.addWidget(self._build_area_card())
-        left.addWidget(self._build_pace_card())
-        left.addWidget(self._build_shortcut_card())
-        left.addStretch(1)
+        # 识别来源：屏幕区域（原有玩法） / 直播流（1.2.0 新增）
+        self.source_seg = SegmentedTabs(["屏幕区域", "直播流"], seg_width=148, seg_height=38)
+        self.source_seg.changed.connect(self._on_source)
+        outer.addWidget(self.source_seg, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        body = QHBoxLayout()
+        body.setSpacing(14)
+
+        self.left_stack = QStackedWidget()
+        self.left_stack.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.left_stack.addWidget(self._build_screen_left())
+        self.left_stack.addWidget(self._build_live_left())
 
         right = QVBoxLayout()
         right.setSpacing(14)
         right.addWidget(self._build_result_card())
         right.addWidget(self._build_history_card(), 1)
 
-        lay.addLayout(left, 0)
-        lay.addLayout(right, 1)
+        body.addWidget(self.left_stack, 0)
+        body.addLayout(right, 1)
+        outer.addLayout(body, 1)
         page.setMinimumWidth(0)
+
+        idx = 1 if str(self.cfg.get("source") or "screen") == "live" else 0
+        try:
+            self.left_stack.setCurrentIndex(idx)
+            if idx:
+                self.source_seg.set_index(idx)
+        except Exception:
+            pass
         return page
+
+    def _build_screen_left(self) -> QWidget:
+        w = QWidget()
+        w.setFixedWidth(356)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(14)
+        v.addWidget(self._build_area_card())
+        v.addWidget(self._build_pace_card())
+        v.addWidget(self._build_shortcut_card())
+        v.addStretch(1)
+        return w
+
+    def _build_live_left(self) -> QWidget:
+        w = QWidget()
+        w.setFixedWidth(356)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(14)
+
+        card = Card("直播源")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.live_input = QLineEdit(str(self.cfg.get("live_url") or ""))
+        self.live_input.setPlaceholderText("粘贴直播间链接或房间号")
+        self.live_input.setFixedHeight(36)
+        self.live_input.returnPressed.connect(self._connect_live)
+        row.addWidget(self.live_input, 1)
+        self.live_btn = QPushButton("连接")
+        self.live_btn.setObjectName("Primary")
+        self.live_btn.setFixedSize(74, 36)
+        self.live_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.live_btn.clicked.connect(self._connect_live)
+        row.addWidget(self.live_btn)
+        card.body.addLayout(row)
+
+        self.live_status = QLabel("未连接 · 粘贴直播间链接后点「连接」")
+        self.live_status.setObjectName("Muted")
+        self.live_status.setWordWrap(True)
+        self.live_status.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+        card.body.addWidget(self.live_status)
+
+        self.live_preview = QLabel("直播画面会显示在这里")
+        self.live_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.live_preview.setFixedHeight(150)
+        self.live_preview.setWordWrap(True)
+        self.live_preview.setStyleSheet(self._live_preview_style(False))
+        card.body.addWidget(self.live_preview)
+
+        tip = QLabel("裁取位置按 1080p 实测锁定，其他分辨率自动换算，不用手动框选。")
+        tip.setObjectName("Faint")
+        tip.setWordWrap(True)
+        card.body.addWidget(tip)
+        v.addWidget(card)
+
+        tips = Card("开播监听")
+        for text in (
+            "未开播：每 30 秒探一次，开播自动连",
+            "断流：2 秒后自动重连，不闪屏",
+            "FLV 优先，延迟比 HLS 少 3~4 秒",
+        ):
+            t = QLabel(f"·  {text}")
+            t.setObjectName("Muted")
+            t.setWordWrap(True)
+            tips.body.addWidget(t)
+        v.addWidget(tips)
+        v.addStretch(1)
+        return w
+
+    def _live_preview_style(self, has_pixmap: bool) -> str:
+        if has_pixmap:
+            return f"background: {PAL['PREVIEW_BG']}; border: none; border-radius: 14px;"
+        return (
+            f"background: transparent; border: 1px dashed {PAL['PREVIEW_EMPTY']};"
+            f" border-radius: 14px; color: {FAINT}; font-size: 12px;"
+        )
+
+    def _on_source(self, index: int) -> None:
+        source = "live" if index == 1 else "screen"
+        try:
+            self.left_stack.setCurrentIndex(index)
+        except Exception:
+            pass
+        try:
+            self.ctrl.set_source(source)
+        except Exception:
+            pass
+        self.cfg.set("source", source, save=False)
+        run = bool(self.ctrl.running)
+        self.main_btn.setText(f"{'停止' if run else '开始'}识别  {self.hk_toggle}")
+        self.result_hint.setText(
+            "粘贴直播间链接，点「连接」开始" if source == "live" else "等待开始识别"
+        )
+        self.result_hint.setStyleSheet(f"color: {MUTED};")
+
+    def _connect_live(self) -> None:
+        url = (self.live_input.text() or "").strip()
+        if not url:
+            self.show_toast("先粘贴直播间链接或房间号", "warn")
+            return
+        self.cfg.set("live_url", url, save=False)
+        self.cfg.save()
+        self.live_status.setText("正在解析直播间…")
+        self.live_status.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+        ok, reason = self.ctrl.start_live(url)
+        if not ok:
+            self.live_status.setText(f"连接失败：{reason}")
+            self.live_status.setStyleSheet(f"color: {WARN}; font-size: 12px;")
+            self.show_toast(reason or "连接失败", "error")
+
+    def on_live_info(self, info: dict) -> None:
+        if getattr(self.ctrl, "source", "screen") != "live":
+            return
+        status = info.get("status")
+        title = str(info.get("title") or "")
+        if status == 2:
+            self.live_status.setText(f"● 直播中 · {title}" if title else "● 直播中")
+            self.live_status.setStyleSheet(f"color: {OK}; font-size: 12px;")
+        elif status == 4:
+            self.live_status.setText("● 本场直播已结束")
+            self.live_status.setStyleSheet(f"color: {WARN}; font-size: 12px;")
+        else:
+            self.live_status.setText("● 未开播 · 每 30 秒自动探测，开播自动连")
+            self.live_status.setStyleSheet(f"color: {WARN}; font-size: 12px;")
+
+    def _show_live_preview(self, img: Image.Image) -> None:
+        try:
+            w, h = img.size
+            scale = min(316 / max(1, w), 162 / max(1, h))
+            nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
+            resized = img.convert("RGB").resize((nw, nh), Image.Resampling.BILINEAR)
+            data = resized.tobytes("raw", "RGB")
+            qimg = QImage(data, nw, nh, nw * 3, QImage.Format.Format_RGB888).copy()
+            self.live_preview.setStyleSheet(self._live_preview_style(True))
+            self.live_preview.setPixmap(QPixmap.fromImage(qimg))
+        except Exception:
+            pass
 
     def _build_area_card(self) -> QWidget:
         card = Card("监控区域")
@@ -2183,6 +2344,7 @@ class QtMainWindow(QMainWindow):
         col.setContentsMargins(2, 2, 2, 2)
         col.setSpacing(14)
 
+        col.addWidget(self._settings_live())
         col.addWidget(self._settings_engine())
         col.addWidget(self._settings_hotkey())
         col.addWidget(self._settings_behavior())
@@ -2221,6 +2383,33 @@ class QtMainWindow(QMainWindow):
         bar_lay.addWidget(save)
         outer.addWidget(bar)
         return page
+
+    def _settings_live(self) -> QWidget:
+        card = Card("直播流")
+        row = SettingRow("mdi6.access-point", "purple")
+        t = QLabel("默认清晰度")
+        t.setObjectName("RowTitle")
+        row.text_col.addWidget(t)
+        self.live_quality_box = QComboBox()
+        for label, val in (
+            ("FULL_HD1 · 1080p 60fps", "FULL_HD1"),
+            ("HD1 · 720p 60fps", "HD1"),
+            ("SD1 · 流畅", "SD1"),
+            ("SD2 · 省流", "SD2"),
+        ):
+            self.live_quality_box.addItem(label, val)
+        idx = self.live_quality_box.findData(str(self.cfg.get("live_quality") or "FULL_HD1"))
+        self.live_quality_box.setCurrentIndex(max(0, idx))
+        self.live_quality_box.setFixedWidth(210)
+        row.row_layout.addWidget(self.live_quality_box, 0, Qt.AlignmentFlag.AlignVCenter)
+        card.body.addWidget(row)
+        card.body.addWidget(self._switch_row(
+            "低延迟模式", "FLV 直连，比 HLS 少 3~4 秒延迟", "live_low_latency",
+            "mdi6.rocket-launch-outline", "orange"))
+        card.body.addWidget(self._switch_row(
+            "自动等待开播", "未开播时每 30 秒探测，开播自动连接", "live_auto_connect",
+            "mdi6.clock-outline", "green"))
+        return card
 
     def _settings_engine(self) -> QWidget:
         card = Card("识别引擎")
@@ -2463,6 +2652,32 @@ class QtMainWindow(QMainWindow):
     def _tick(self) -> None:
         self.ctrl.pump(0.2)
         self.timer.setInterval(80 if self.ctrl.running else 250)
+        if getattr(self.ctrl, "source", "screen") == "live" and self.ctrl.running:
+            self._live_ticks = getattr(self, "_live_ticks", 0) + 1
+            if self._live_ticks % 8 == 0:
+                self._refresh_live_line()
+
+    def _refresh_live_line(self) -> None:
+        info = getattr(self.ctrl, "live_info", None) or {}
+        if info.get("status") != 2:
+            return
+        feed = getattr(self.ctrl, "live_feed", None)
+        w = getattr(feed, "width", 0) if feed else 0
+        h = getattr(feed, "height", 0) if feed else 0
+        fps = info.get("fps") or (getattr(feed, "fps", 0) if feed else 0)
+        title = str(info.get("title") or "")
+        parts = ["● 直播中"]
+        if w and h:
+            parts.append(f"{w}x{h}")
+        if fps:
+            parts.append(f"{float(fps):.0f}fps")
+        if title:
+            parts.append(title)
+        try:
+            self.live_status.setText(" · ".join(parts))
+            self.live_status.setStyleSheet(f"color: {OK}; font-size: 12px;")
+        except Exception:
+            pass
 
     def _on_interval(self, value: int) -> None:
         v = int(round(value / 10) * 10)
@@ -2519,7 +2734,10 @@ class QtMainWindow(QMainWindow):
             self._pulse_state = 0
             self._set_pill(True)
             self._pulse_timer.start()
-            self.result_hint.setText("正在扫描监控区域…")
+            self.result_hint.setText(
+                "正在监听直播画面…" if getattr(self.ctrl, "source", "screen") == "live"
+                else "正在扫描监控区域…"
+            )
             self.result_hint.setStyleSheet(f"color: {MUTED};")
         else:
             self._pulse_timer.stop()
@@ -2616,6 +2834,9 @@ class QtMainWindow(QMainWindow):
             self.scan_label.setText(text)
 
     def on_preview(self, img: Image.Image) -> None:
+        if getattr(self.ctrl, "source", "screen") == "live":
+            self._show_live_preview(img)
+            return
         try:
             w, h = img.size
             scale = min(300 / max(1, w), 86 / max(1, h), 4)
@@ -2848,8 +3069,13 @@ class QtMainWindow(QMainWindow):
         self.hk_area_edit.setKeySequence(QKeySequence(area))
 
         self.cfg.set("engine", self.engine_box.currentData())
+        try:
+            self.cfg.set("live_quality", self.live_quality_box.currentData())
+        except Exception:
+            pass
         for key in ("verify_enabled", "fuzzy_mode", "auto_copy", "play_sound",
-                    "hide_from_capture", "check_update", "preprocess", "hotkey_toggle"):
+                    "hide_from_capture", "check_update", "preprocess", "hotkey_toggle",
+                    "live_low_latency", "live_auto_connect"):
             sw = self._switch_by_key(key)
             if sw is not None:
                 self.cfg.set(key, bool(sw.isChecked()))

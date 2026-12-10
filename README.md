@@ -1,6 +1,6 @@
 # VALORANT RoomLens
 
-**极速屏幕房间码识别 · Windows · 开源 · 免费 · hang神上车神器**
+**极速屏幕 / 直播流房间码识别 · Windows · 开源 · 免费 · hang神上车神器**
 
 [![Release](https://img.shields.io/github/v/release/Escanorrepo/VALORANT-RoomLens-contributors?style=flat-square&color=0f172a)](https://github.com/Escanorrepo/VALORANT-RoomLens-contributors/releases)
 [![License](https://img.shields.io/badge/license-MIT-0f172a?style=flat-square)](LICENSE)
@@ -10,8 +10,8 @@
 > [!WARNING]
 > **本项目没有进行过任何反作弊测试。** 没有在 Vanguard 或其他反作弊环境下验证过兼容性，也没有评估过它会不会被判定为第三方辅助工具。是否在开启反作弊的环境中使用、由此产生的账号封禁或其他后果，**完全由使用者自行承担**。程序首次启动会弹出同一份免责声明，确认接受后才能进入主界面。
 
-识别屏幕上的「3 位字母 + 3 位数字」组合（如 `ABC123`），命中即写入剪贴板。
-纯本地运行：识别过程不联网、不登录、无账号、无额度限制。
+识别屏幕上的「3 位字母 + 3 位数字」组合（如 `ABC123`），也能直接连抖音直播间，房间码一出现就抓下来，命中即写入剪贴板。
+屏幕识别纯本地运行：不联网、不登录、无账号、无额度限制；直播流模式只访问抖音公开的直播接口，不登录。
 
 <p align="left">
   <img src="assets/icon.png" width="96" alt="VALORANT RoomLens">
@@ -41,6 +41,12 @@
 左边框一小块屏幕区域，右边是识别结果和本次运行的历史记录。命中即写入剪贴板，右下角是实时扫描节奏（上图这一轮扫描 3 次、单轮 3 ms）。
 
 <p align="left">
+  <img src="docs/screenshots/qt_live.png" width="880" alt="RoomLens 直播流识别">
+</p>
+
+识别页顶部的「屏幕区域 | 直播流」切到直播后，左边变成直播间输入框、状态行与实时预览，右边同样是识别结果与历史记录；直播模式不走 OCR，房间码单独一套模板匹配。
+
+<p align="left">
   <img src="docs/screenshots/qt_settings.png" width="880" alt="RoomLens 更多设置">
 </p>
 
@@ -57,6 +63,7 @@
 ## 特性
 
 - **快**：单轮 15~40 ms，一秒扫 10~20 次，从出现到进剪贴板约 0.1~0.2 秒
+- **直播流**：识别页切到「直播流」，粘贴抖音直播间链接或房间号即可；FLV 直连、未开播自动等、断流自动重连，房间码不进 OCR，模板匹配单帧约 1.4 ms
 - **准**：多尺度兜底 + Tesseract 二次复核 + 双向字符纠错（`0/O`、`1/I`、`5/S`、`8/B`、`4/G`）
 - **轻**：界面用 PySide6（Qt），白色极简；无 Electron、无浏览器内核
 - **不认自己**：窗口可对截图 / 录屏隐藏（Windows 10 2004+，默认开启），压在监控区域上也不会把自己的界面当成房间码
@@ -72,6 +79,8 @@
 | 单轮耗时（小区域） | 12~20 ms |
 | 单轮耗时（大区域 571×205） | 约 40 ms |
 | 首命中延迟 | 0.1~0.2 s |
+| 直播模式单帧识别 | 约 1.4 ms（1080p60 每帧都跑） |
+| 直播端到端延迟 | FLV 直连，比 HLS 少 3~4 s；码出现到剪贴板约 0.1 s |
 | 内存占用 | 约 60 MB |
 
 同类工具常见做法是每轮启动一次外部 OCR 进程，单轮 250~300 ms。本项目的核心差别是**把 OCR 放进进程内并缓存引擎实例**：引擎创建一次要重新加载语言数据，单次多花约 55 ms；缓存后单次从 69 ms 降到 13 ms。
@@ -80,11 +89,11 @@
 
 ### 方式一：安装包（推荐）
 
-从 Releases 下载 `RoomLens-1.1.9-setup.exe`，双击按向导安装。装到当前用户目录（`%LOCALAPPDATA%\Programs\RoomLens`），不需要管理员权限，自带开始菜单与卸载项；安装向导会先显示免责声明。
+从 Releases 下载 `RoomLens-1.2.0-setup.exe`，双击按向导安装。装到当前用户目录（`%LOCALAPPDATA%\Programs\RoomLens`），不需要管理员权限，自带开始菜单与卸载项；安装向导会先显示免责声明。
 
 ### 方式二：免安装包
 
-从 Releases 下载 `RoomLens-1.1.9-win64.zip`，解压后双击 `RoomLens.exe`。
+从 Releases 下载 `RoomLens-1.2.0-win64.zip`，解压后双击 `RoomLens.exe`。
 `_internal` 目录必须与 exe 放在一起。
 
 ### 方式三：从源码运行

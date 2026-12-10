@@ -37,6 +37,12 @@ DEFAULTS = {
     "disclaimer_accepted": False,     # 是否已确认免责声明（首次启动弹窗）
     "window_geometry": "",            # 上次关闭时的窗口位置与大小，如 "1180x820+300+120"
     "hide_from_capture": True,        # 让窗口从截屏/录屏中消失，避免把自己的界面当成房间码
+    # ---- 直播流 ----
+    "source": "screen",               # 识别来源：screen = 屏幕区域，live = 抖音直播流
+    "live_url": "",                   # 上次连接过的直播间（链接或房间号）
+    "live_quality": "FULL_HD1",       # 直播档位：FULL_HD1 / HD1 / SD1 / SD2
+    "live_low_latency": True,         # FLV 低延迟模式（关掉会走 HLS，延迟 +4 秒）
+    "live_auto_connect": True,        # 未开播时每 30 秒自动探测，开播自动连
 }
 
 

@@ -51,6 +51,7 @@ $pyArgs = @(
     "--name", "RoomLens",
     "--icon", "assets\icon.ico",
     "--add-data", "assets\icon.ico;assets",
+    "--add-data", "assets\font_tpl;assets\font_tpl",
     "--collect-data", "qtawesome",
     "--collect-all", "winrt",
     "--collect-submodules", "roomcode",

@@ -11,9 +11,12 @@ import threading
 import time
 from typing import Callable
 
+from . import douyin_live
 from .capture import ScreenCapture
 from .clipboard import beep, copy_text
 from .config import Config
+from .live_feed import LiveFeed
+from .live_worker import LiveWorker
 from .ocr_engine import engine_status
 from .screen import clamp_area
 from .update import DEFAULT_REPO, fetch_release
@@ -32,6 +35,15 @@ class Controller:
         self.last_code = ""
         self.history: list[tuple[str, str]] = []   # [(时间, 房间码)]
         self.update_page = ""
+
+        # 直播模式
+        self.source = "screen"          # screen | live
+        self.live_web_rid = ""
+        self.live_info: dict = {}
+        self.live_feed: LiveFeed | None = None
+        self.live_worker: LiveWorker | None = None
+        self.live_poller: douyin_live.LivePoller | None = None
+        self.live_info_queue: queue.Queue[dict] = queue.Queue()
 
         self.code_queue: queue.Queue[str] = queue.Queue()
         self.correction_queue: queue.Queue[tuple[str, str]] = queue.Queue()
@@ -57,6 +69,10 @@ class Controller:
     def toggle(self) -> None:
         if self.running:
             self.stop()
+        elif self.source == "live" and self.live_web_rid:
+            ok, reason = self.start_live(self.live_web_rid)
+            if not ok:
+                self._hook("start_failed", reason)
         else:
             ok, reason = self.start()
             if not ok:
@@ -106,18 +122,112 @@ class Controller:
         )
         self.worker.start()
 
+    # ---------------------------------------------------------------- 直播
+    def set_source(self, source: str) -> None:
+        """切换识别来源（screen/live）。运行中先停再切。"""
+        if source not in ("screen", "live") or source == self.source:
+            return
+        self.stop()
+        self.source = source
+        self._hook("source", source)
+
+    def start_live(self, url_or_rid: str) -> tuple[bool, str]:
+        """连接抖音直播间并开始识别。返回 (是否成功, 失败原因)。"""
+        if self.running:
+            return False, "先停止当前识别"
+        rid = douyin_live.parse_web_rid(url_or_rid)
+        if not rid:
+            return False, "没从链接里找到直播间号"
+        self.live_web_rid = rid
+        self._hook("status", "正在解析直播间…", "info")
+        info = douyin_live.resolve(rid)
+        if not info["ok"]:
+            return False, info["error"] or "解析失败"
+        self.live_info = info
+        self.live_info_queue.put(info)
+        self.source = "live"
+        self.running = True
+        self._hook("state", True)
+        if info["status"] == douyin_live.LIVE_STATUS:
+            self._hook("status", f"直播中：{info['title'] or '未命名'}", "ok")
+            self._start_live_worker(info)
+        else:
+            self._hook("status", "未开播，已开始监听（30 秒一探）", "warn")
+            self._start_live_poller()
+        return True, ""
+
+    def _start_live_worker(self, info: dict) -> None:
+        self._stop_live_parts()
+        feed = LiveFeed(
+            self.live_web_rid,
+            info,
+            prefer=str(self.cfg.get("live_quality") or "FULL_HD1"),
+            on_status=self._live_status,
+        )
+        worker = LiveWorker(
+            feed,
+            confirm_frames=int(self.cfg.get("confirm_frames") or 2),
+            on_code=lambda c: self.code_queue.put(c),
+            on_status=self._live_status,
+            on_scan=self._scan_from_thread,
+            on_preview=self._preview_from_thread,
+        )
+        self.live_feed = feed
+        self.live_worker = worker
+        feed.start()
+        worker.start()
+
+    def _start_live_poller(self) -> None:
+        self._stop_live_parts()
+        poller = douyin_live.LivePoller(self.live_web_rid, self._on_live_probe, interval=30)
+        self.live_poller = poller
+        poller.start()
+
+    def _on_live_probe(self, info: dict) -> None:
+        """轮询回调（工作线程）：状态有变化就推给界面，开播则拉起拉流。"""
+        self.live_info = info
+        self.live_info_queue.put(info)
+        if self.running and info.get("status") == douyin_live.LIVE_STATUS and self.live_feed is None:
+            self.status_queue.put(("主播开播了，正在连接直播流…", "ok"))
+            self._start_live_worker(info)
+
+    def _live_status(self, text: str, level: str) -> None:
+        if text.startswith("__fps__"):
+            try:
+                self.live_info["fps"] = float(text[len("__fps__"):])
+            except Exception:
+                pass
+            return
+        self.status_queue.put((text, level))
+
+    def _stop_live_parts(self) -> None:
+        for part in (self.live_worker, self.live_feed, self.live_poller):
+            if part is None:
+                continue
+            try:
+                part.stop()
+            except Exception:
+                pass
+        self.live_worker = None
+        self.live_feed = None
+        self.live_poller = None
+
     def stop(self, silent: bool = False) -> None:
         was_running = self.running
         self.running = False
         if self.worker:
             self.worker.stop()
             self.worker = None
+        self._stop_live_parts()
         if not silent and was_running:
             self._hook("state", False)
 
     def restart(self) -> None:
         self.stop(silent=True)
-        self.start()
+        if self.source == "live" and self.live_web_rid:
+            self.start_live(self.live_web_rid)
+        else:
+            self.start()
 
     # ---------------------------------------------------------------- 队列
     def _scan_from_thread(self, count: int, cost: float) -> None:
@@ -161,6 +271,12 @@ class Controller:
                 info = self.update_queue.get_nowait()
                 self.update_page = str(info.get("page") or "")
                 self._hook("update_found", info)
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                info = self.live_info_queue.get_nowait()
+                self._hook("live_info", info)
         except queue.Empty:
             pass
 
