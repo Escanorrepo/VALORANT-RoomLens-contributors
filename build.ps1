@@ -13,7 +13,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$probeCode = "import customtkinter, mss, PIL; from winrt.windows.media.ocr import OcrEngine"
+$probeCode = "import mss, PIL; from winrt.windows.media.ocr import OcrEngine"
 
 $candidates = @(
     @{ Exe = "python"; Pre = @() },

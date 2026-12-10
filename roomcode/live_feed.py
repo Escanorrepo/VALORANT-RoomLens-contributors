@@ -105,6 +105,12 @@ class LiveFeed(threading.Thread):
                 )
                 self._container = container
                 stream = container.streams.video[0]
+                try:
+                    # 多线程解码：4 核以上机器软解 1080p60 明显更快
+                    stream.thread_type = "AUTO"
+                    stream.codec_context.thread_count = 0
+                except Exception:
+                    pass
                 self.width = int(stream.codec_context.width)
                 self.height = int(stream.codec_context.height)
                 try:

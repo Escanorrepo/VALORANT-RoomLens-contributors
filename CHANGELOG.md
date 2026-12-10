@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.3
+
+清理与加固一轮，识别逻辑不变。
+
+- 移除旧 Tkinter 界面（`ui.py` / `tabbar.py`）与 customtkinter 依赖：安装包少约 5 MB，只保留 Qt 一套界面
+- 直播组件包与 RapidOCR 组件包下载后校验 SHA256：CDN 内容被替换或下载损坏会直接报错，不再“装上去才发现坏”
+- 直播解码改多线程（`thread_type=AUTO`）：1080p60 软解从 24 ms/帧降到 10 ms/帧
+- 新增 `THIRD_PARTY_LICENSES.md`：补齐 f2 abogus（Apache-2.0）、PyAV、gmssl、pycryptodomex 等第三方许可
+
 ## 1.2.2
 
 补齐直播组件链路：直播识别依赖 PyAV + numpy，安装包不带（解压后约 110 MB），改成按需下载。

@@ -160,35 +160,10 @@ def main() -> int:
     except Exception:
         pass
 
-    if "--tk" not in sys.argv:
-        try:
-            from roomcode.ui_qt import run as run_qt
-
-            cfg = apply_config_env()
-            run_qt(cfg, skip_disclaimer=selftest, auto_close_ms=1500 if selftest else 0)
-            return 0
-        except ImportError:
-            # 没装 PySide6 就回退到 Tk 界面，程序仍然可用
-            pass
-        except Exception:
-            traceback.print_exc()
-
-    try:
-        from roomcode.ui import MainWindow
-    except Exception:
-        traceback.print_exc()
-        try:
-            ctypes.windll.user32.MessageBoxW(0, "缺少运行组件，请确认已安装 requirements.txt 中的依赖。", "启动失败", 0x10)
-        except Exception:
-            pass
-        return 1
+    from roomcode.ui_qt import run as run_qt
 
     cfg = apply_config_env()
-    window = MainWindow(cfg, skip_disclaimer=selftest)
-    if selftest:
-        window.root.after(1500, window.root.destroy)
-        window.root.after(300, lambda: print("SELFTEST OK"))
-    window.run()
+    run_qt(cfg, skip_disclaimer=selftest, auto_close_ms=1500 if selftest else 0)
     return 0
 
 

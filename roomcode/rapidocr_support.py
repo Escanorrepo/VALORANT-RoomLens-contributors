@@ -20,6 +20,19 @@ GITHUB_URL = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
 CDN_URL = "https://aka.doubaocdn.com/s/myOGoovEmN"
 URLS = [CDN_URL, GITHUB_URL]
 APPROX_MB = 105
+# 组件包哈希（换成新包时同步更新，防 CDN 内容被替换或下载损坏）
+SHA256 = "2906f2db501a91b0f29d92d9a785c557c30108a2a4f3be649ba422c717a200e1"
+
+
+def _verify_sha256(path: str, expected: str) -> None:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    if h.hexdigest().lower() != expected.lower():
+        raise RuntimeError("组件包校验失败（哈希不匹配）")
 
 
 def vendor_dir() -> str:
@@ -73,6 +86,7 @@ def download(on_progress=None) -> str:
             _fetch(url, dst, on_progress)
             if not os.path.isfile(dst) or os.path.getsize(dst) < 1024 * 1024:
                 raise RuntimeError("下载的组件包不完整")
+            _verify_sha256(dst, SHA256)
             return dst
         except Exception as exc:  # noqa: BLE001
             last_error = exc
