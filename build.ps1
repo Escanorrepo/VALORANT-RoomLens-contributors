@@ -65,6 +65,16 @@ if (Test-Path "version_info.txt") {
     # 让 exe 右键属性里能看到版本号/产品名，而不是一片空白
     $pyArgs += @("--version-file", "version_info.txt")
 }
+
+# Build fingerprint (short commit + date) shown in the About page and diag copy
+$buildCommit = "dev"
+try { $buildCommit = (& git rev-parse --short HEAD 2>$null) } catch { }
+if (-not $buildCommit) { $buildCommit = "dev" }
+$buildDate = Get-Date -Format "yyyy-MM-dd"
+$buildFile = Join-Path $PSScriptRoot "roomcode\_build_info.py"
+$buildContent = "# -*- coding: utf-8 -*-`nBUILD_COMMIT = `"$buildCommit`"`nBUILD_DATE = `"$buildDate`"`nBUILD_CHANNEL = `"`"`n"
+[System.IO.File]::WriteAllText($buildFile, $buildContent, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "      Build fingerprint: $buildCommit $buildDate"
 if (Test-Path "tools\Tesseract-OCR.zip") {
     # 只打包压缩包（31 MB），首次运行时解压到 %APPDATA%\RoomCodeReader\engine。
     # 之前是把解压后的 72 MB 目录塞进 _internal，安装包白白大了 40 MB。

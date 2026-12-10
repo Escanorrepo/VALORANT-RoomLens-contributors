@@ -92,6 +92,25 @@ def install_excepthook() -> None:
     sys.excepthook = hook
 
 
+def log_startup() -> None:
+    """启动时在 app.log 记一行身份与构建指纹，便于追溯来源。"""
+    try:
+        import datetime as _dt
+
+        from roomcode import __version__ as ver
+        from roomcode import identity
+        from roomcode.config import data_dir
+
+        path = data_dir() / "app.log"
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(
+                f"{_dt.datetime.now():%Y-%m-%d %H:%M:%S} "
+                f"RoomLens v{ver} {identity.build_fingerprint()} by {identity.AUTHOR}\n"
+            )
+    except Exception:
+        pass
+
+
 def apply_config_env() -> "object":
     """读取配置并应用临时目录覆盖，返回配置对象（供界面复用）。"""
     try:
@@ -145,6 +164,7 @@ def main() -> int:
 
     enable_dpi_awareness()
     install_excepthook()
+    log_startup()
 
     # selftest 是自动化用途，跳过单实例检查，避免被正在运行的窗口挡住
     if "--selftest" not in sys.argv and not acquire_single_instance():

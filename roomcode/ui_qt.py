@@ -75,14 +75,14 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__ as APP_VERSION
-from . import clipboard, glass, live_support, rapidocr_support, winhide
+from . import clipboard, glass, identity, live_support, rapidocr_support, winhide
 from .assets import icon_file
 from .config import APP_TITLE, Config, data_dir
 from .controller import Controller
 from .extractor import STRICT_RE
 from .hotkey import HOTKEY_CHOICES, GlobalHotkeys, hotkey_label
 from .ocr_engine import engine_status, find_tesseract, prewarm_tesseract
-from .update import DEFAULT_REPO
+from .update import DEFAULT_REPO  # noqa: F401  (保留供更新模块复用)
 
 FONT_UI = "Segoe UI Variable"
 FONT_EN = "Segoe UI Variable"
@@ -2288,12 +2288,30 @@ class QtMainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(14)
 
+        banner = QFrame()
+        banner.setObjectName("AntiPiracyBanner")
+        banner.setStyleSheet(
+            "QFrame#AntiPiracyBanner { background: #FFF2EE; border: 1px solid #FFD0C2;"
+            " border-radius: 16px; }"
+        )
+        bl = QVBoxLayout(banner)
+        bl.setContentsMargins(18, 14, 18, 14)
+        bl.setSpacing(6)
+        t1 = QLabel(identity.ANTI_PIRACY_TITLE)
+        t1.setStyleSheet("color: #C0392B; font-size: 19px; font-weight: 700;")
+        t2 = QLabel(identity.ANTI_PIRACY_TEXT)
+        t2.setWordWrap(True)
+        t2.setStyleSheet("color: #8A4B3A; font-size: 12px;")
+        bl.addWidget(t1)
+        bl.addWidget(t2)
+        lay.addWidget(banner)
+
         info = Card("关于")
         head = SettingRow("mdi6.shield-check-outline", "blue")
         name = QLabel("RoomLens")
         name.setStyleSheet(f"color: {TEXT}; font-size: 17px; font-weight: 600;")
         head.text_col.addWidget(name)
-        tag = QLabel(f"v{APP_VERSION} · 开源免费 · MIT License")
+        tag = QLabel(f"v{APP_VERSION} · 开源免费 · {identity.LICENSE_NAME} License")
         tag.setObjectName("Faint")
         head.text_col.addWidget(tag)
         info.body.addWidget(head)
@@ -2303,17 +2321,22 @@ class QtMainWindow(QMainWindow):
         sub.setContentsMargins(54, 0, 0, 0)
         info.body.addWidget(sub)
 
-        author = QLabel("作者 Escanorrepo    github.com/Escanorrepo/VALORANT-RoomLens-contributors")
+        author = QLabel(f"作者 {identity.AUTHOR}    {identity.OFFICIAL_URL}")
         author.setObjectName("Muted")
         author.setWordWrap(True)
         author.setContentsMargins(54, 0, 0, 0)
         info.body.addWidget(author)
 
-        warn = QLabel("本项目完全免费开源，禁止盗卖、转售或付费代下载牟利。")
-        warn.setWordWrap(True)
-        warn.setContentsMargins(54, 0, 0, 0)
-        warn.setStyleSheet(f"color: {WARN}; font-size: 13px;")
-        info.body.addWidget(warn)
+        fp = QLabel(identity.build_fingerprint())
+        fp.setObjectName("Faint")
+        fp.setContentsMargins(54, 0, 0, 0)
+        info.body.addWidget(fp)
+
+        verify = QLabel(identity.VERIFY_TEXT)
+        verify.setObjectName("Faint")
+        verify.setWordWrap(True)
+        verify.setContentsMargins(54, 0, 0, 0)
+        info.body.addWidget(verify)
 
         row = QHBoxLayout()
         row.setContentsMargins(54, 0, 0, 0)
@@ -2322,7 +2345,7 @@ class QtMainWindow(QMainWindow):
         gh.setObjectName("Ghost")
         gh.setCursor(Qt.CursorShape.PointingHandCursor)
         _set_btn_icon(gh, "mdi6.github", MUTED)
-        gh.clicked.connect(lambda: webbrowser.open(f"https://github.com/{DEFAULT_REPO}"))
+        gh.clicked.connect(lambda: webbrowser.open(identity.OFFICIAL_URL))
         row.addWidget(gh)
         row.addStretch(1)
         diag = QPushButton("复制诊断信息")
@@ -3226,6 +3249,8 @@ class QtMainWindow(QMainWindow):
     def _copy_diag(self) -> None:
         lines = [
             f"{APP_TITLE} v{APP_VERSION}",
+            identity.build_fingerprint(),
+            f"作者：{identity.AUTHOR}",
             f"系统：{platform.platform()}",
             f"Python：{sys.version.split()[0]}",
             f"引擎：{self.cfg.get('engine')}  （{engine_status(self.cfg.get('engine'), self.cfg.get('tesseract_path') or '')[1]}）",
