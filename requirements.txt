@@ -14,6 +14,6 @@ winrt-Windows.Storage.Streams>=2.0,<3.0
 winrt-Windows.Globalization>=2.0,<3.0
 winrt-Windows.Foundation>=2.0,<3.0
 
-# 可选：更高精度的备用引擎，体积较大，一般不需要
-# rapidocr-onnxruntime>=1.4,<2
-# onnxruntime>=1.16,<2
+# 备用引擎：RapidOCR（打包内置，安装包里可选切到它）
+rapidocr-onnxruntime>=1.4,<2
+onnxruntime>=1.16,<2

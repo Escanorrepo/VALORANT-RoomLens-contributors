@@ -55,9 +55,10 @@ $pyArgs = @(
     "--collect-data", "qtawesome",
     "--collect-all", "winrt",
     "--collect-submodules", "roomcode",
-    "--exclude-module", "rapidocr_onnxruntime",
-    "--exclude-module", "onnxruntime",
-    "--exclude-module", "numpy",
+    # RapidOCR is a selectable engine in the UI, so ship it instead of stubbing it out.
+    # numpy/onnxruntime/opencv come along as its runtime deps (that is the bulk of the size).
+    "--collect-all", "rapidocr_onnxruntime",
+    "--collect-all", "onnxruntime",
     "--exclude-module", "matplotlib",
     "--exclude-module", "scipy"
 )

@@ -44,9 +44,8 @@ jobs:
             --collect-all winrt `
             --collect-submodules roomcode `
             --add-data "tools\Tesseract-OCR.zip;tools" `
-            --exclude-module rapidocr_onnxruntime `
-            --exclude-module onnxruntime `
-            --exclude-module numpy `
+            --collect-all rapidocr_onnxruntime `
+            --collect-all onnxruntime `
             --exclude-module matplotlib `
             --exclude-module scipy `
             app.py

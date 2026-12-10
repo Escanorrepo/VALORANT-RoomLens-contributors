@@ -24,8 +24,13 @@ tools/Tesseract-OCR/
 Thumbs.db
 desktop.ini
 
+# ---- Cloudflare 部署缓存 ----
+.wrangler/
+
 # ---- 打包输出 ----
 release/
 # ---- 作者本人的收款码（含个人支付信息，不入库）----
 assets/donate_alipay.png
+site/assets/donate_alipay.png
+**/donate_*.png
 

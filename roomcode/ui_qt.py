@@ -278,6 +278,178 @@ DARK = {
     "T_RED": "#FF453A",
 }
 
+# ---------------------------------------------------------------- App Craft Clear
+# 表镜无色版：天光柔底、去掉紫粉光晕、卡片压薄、玻璃高光收窄。
+# 只改配色与视觉参数，不动布局与任何识别逻辑。
+LIGHT.update({
+    "BG": "qradialgradient(cx:0.06, cy:-0.20, radius:1.7, fx:0.06, fy:-0.20, stop:0 #FFFFFF, stop:0.30 #F7FAFE, stop:0.68 #E8F0F9, stop:1 #DDE8F4)",
+    "BG_STOPS": [(0.00, (255, 255, 255)), (0.30, (247, 250, 254)), (0.68, (232, 240, 249)), (1.00, (221, 232, 244))],
+    "BG_CENTER": (0.06, -0.20),
+    "CARD": "rgba(255, 255, 255, 214)",
+    "CARD_SOLID": "#FFFFFF",
+    "BORDER": "rgba(16, 40, 68, 34)",
+    "TEXT": "#16202C",
+    "MUTED": "#4C5C70",
+    "FAINT": "#6E7E92",
+    "ACCENT": "#2E86D8",
+    "ACCENT_HOVER": "#3F97E8",
+    "ACCENT_PRESS": "#2470BC",
+    "BTN_TOP": "#64B6F2",
+    "BTN": "#2E86D8",
+    "BTN_HOVER_TOP": "#7CC4F7",
+    "BTN_HOVER": "#3F97E8",
+    "BTN_PRESS": "#2470BC",
+    "GHOST_BG": "rgba(255, 255, 255, 150)",
+    "GHOST_HOVER": "rgba(255, 255, 255, 210)",
+    "OK": "#0E9C7E",
+    "OK_SOFT": "rgba(14, 156, 126, 18)",
+    "WARN": "#C77A1E",
+    "DANGER": "#D24B3E",
+    "SOFT_BG": "#EEF2F7",
+    "INPUT": "rgba(255, 255, 255, 230)",
+    "ROW_BORDER": "#E4EAF1",
+    "HOVER": "#EDF1F7",
+    "PRESS": "#E3E9F1",
+    "HIST_BORDER": "#E4EAF1",
+    "HIST_HOVER": "#F6F9FD",
+    "HIST_HOVER_BORDER": "#CADFF5",
+    "SEL_BG": "#E3F0FC",
+    "SCROLL": "#CBD5E1",
+    "SCROLL_HOVER": "#B4C1D1",
+    "BROWSER_BG": "#F6F8FB",
+    "BROWSER_BORDER": "#E7EDF4",
+    "DISABLED": "#B9C2CE",
+    "DISABLED_BORDER": "#E7ECF3",
+    "STOP": "#3E4753",
+    "STOP_HOVER": "#4C5664",
+    "STOP_PRESS": "#333B46",
+    "SHADOW": "23, 42, 68, 26",
+    "SEG_TRACK": "#E6EBF2",
+    "SEG_THUMB": "#FFFFFF",
+    "SWITCH_OFF": "#D3DAE3",
+    "KEYCAP_BG": "rgba(255, 255, 255, 235)",
+    "KEYCAP_BORDER": "#DCE4EE",
+    "KEYCAP_FG": "#24303D",
+    "CODE_EMPTY": "#BCC7D4",
+    "CODE_DASH": "#DFE6EF",
+    "PREVIEW_EMPTY": "#C2CCD9",
+    "PREVIEW_BG": "#0E141C",
+    "TOAST_OK_BG": "#E9F7F1",
+    "TOAST_WARN_BG": "#FBF2E4",
+    "TOAST_ERR_BG": "#FBEBE9",
+    "TITLEBAR": "#F5F9FD",
+    "GLASS_FILL": (255, 255, 255, 150),
+    "GLASS_TOP": (255, 255, 255, 46),
+    "GLASS_EDGE": (255, 255, 255, 170),
+    "GLASS_SHADE": (40, 86, 140, 18),
+    "GLASS_HI": "#FFFFFF",
+    "GLASS_LO": "#F0F5FB",
+    "EDGE_LINE": (16, 40, 68, 26),
+    "EDGE_QSS": "rgba(16, 40, 68, 26)",
+    "AURORA": [
+        (0.02, -0.08, 0.92, (120, 186, 255, 26)),
+        (0.96, 0.02, 0.66, (255, 226, 188, 18)),
+        (0.26, 1.06, 0.82, (96, 210, 196, 18)),
+    ],
+    "CARD_DISP": [
+        (0.00, (255, 255, 255, 150)),
+        (0.36, (255, 255, 255, 60)),
+        (0.72, (150, 196, 240, 40)),
+        (1.00, (255, 255, 255, 90)),
+    ],
+    "T_BLUE": "#2E86D8",
+    "T_GREEN": "#0E9C7E",
+    "T_ORANGE": "#C77A1E",
+    "T_PURPLE": "#5B7FA6",
+    "T_CYAN": "#2AA3B8",
+    "T_GRAY": "#7E8B9C",
+    "T_RED": "#D24B3E",
+})
+
+DARK.update({
+    "BG": "qradialgradient(cx:0.06, cy:-0.20, radius:1.7, fx:0.06, fy:-0.20, stop:0 #1A2431, stop:0.32 #121A24, stop:1 #0B0F15)",
+    "BG_STOPS": [(0.00, (26, 36, 49)), (0.32, (18, 26, 36)), (1.00, (11, 15, 21))],
+    "CARD": "rgba(255, 255, 255, 13)",
+    "CARD_SOLID": "#161D27",
+    "BORDER": "rgba(255, 255, 255, 22)",
+    "TEXT": "#E9EFF7",
+    "MUTED": "#A9B6C7",
+    "FAINT": "#78889C",
+    "ACCENT": "#6FC3FF",
+    "ACCENT_HOVER": "#8FD2FF",
+    "ACCENT_PRESS": "#4FA9E8",
+    "BTN_TOP": "#7FD0FF",
+    "BTN": "#3E9CD8",
+    "BTN_HOVER_TOP": "#9DDCFF",
+    "BTN_HOVER": "#55ABE4",
+    "BTN_PRESS": "#2F86BE",
+    "GHOST_BG": "rgba(255, 255, 255, 18)",
+    "GHOST_HOVER": "rgba(255, 255, 255, 34)",
+    "OK": "#5FE3C0",
+    "OK_SOFT": "rgba(95, 227, 192, 20)",
+    "WARN": "#E0A24A",
+    "DANGER": "#E3705F",
+    "SOFT_BG": "#131A24",
+    "INPUT": "rgba(255, 255, 255, 14)",
+    "ROW_BORDER": "#1F2A36",
+    "HOVER": "#1A2431",
+    "PRESS": "#22303F",
+    "HIST_BORDER": "#1F2A36",
+    "HIST_HOVER": "#1A2431",
+    "HIST_HOVER_BORDER": "#2C4763",
+    "SEL_BG": "#1D3A52",
+    "SCROLL": "#2C3A49",
+    "SCROLL_HOVER": "#3B4C5E",
+    "BROWSER_BG": "#101823",
+    "BROWSER_BORDER": "#1F2A36",
+    "DISABLED": "#4A5768",
+    "DISABLED_BORDER": "#202B38",
+    "STOP": "#2B3542",
+    "STOP_HOVER": "#394554",
+    "STOP_PRESS": "#222A35",
+    "SHADOW": "0, 0, 0, 110",
+    "SEG_TRACK": "#131A24",
+    "SEG_THUMB": "#27323F",
+    "SWITCH_OFF": "#34404F",
+    "KEYCAP_BG": "rgba(255, 255, 255, 12)",
+    "KEYCAP_BORDER": "#2A3644",
+    "KEYCAP_FG": "#DCE6F1",
+    "CODE_EMPTY": "#5C6B7E",
+    "CODE_DASH": "#2A3644",
+    "PREVIEW_EMPTY": "#465366",
+    "PREVIEW_BG": "#080C11",
+    "TOAST_OK_BG": "#12332A",
+    "TOAST_WARN_BG": "#33280F",
+    "TOAST_ERR_BG": "#331A18",
+    "TITLEBAR": "#0F151D",
+    "GLASS_FILL": (28, 36, 47, 140),
+    "GLASS_TOP": (255, 255, 255, 18),
+    "GLASS_EDGE": (255, 255, 255, 36),
+    "GLASS_SHADE": (0, 0, 0, 60),
+    "GLASS_HI": "#1B2431",
+    "GLASS_LO": "#121923",
+    "EDGE_LINE": (255, 255, 255, 24),
+    "EDGE_QSS": "rgba(255, 255, 255, 24)",
+    "AURORA": [
+        (0.02, -0.08, 0.90, (60, 130, 220, 40)),
+        (0.94, 0.04, 0.70, (40, 180, 160, 24)),
+        (0.30, 1.05, 0.80, (30, 90, 170, 34)),
+    ],
+    "CARD_DISP": [
+        (0.00, (255, 255, 255, 60)),
+        (0.36, (255, 255, 255, 18)),
+        (0.72, (110, 180, 230, 28)),
+        (1.00, (255, 255, 255, 34)),
+    ],
+    "T_BLUE": "#6FC3FF",
+    "T_GREEN": "#5FE3C0",
+    "T_ORANGE": "#E0A24A",
+    "T_PURPLE": "#8FA8C8",
+    "T_CYAN": "#58C4D8",
+    "T_GRAY": "#8E9AAB",
+    "T_RED": "#E3705F",
+})
+
 PAL = dict(LIGHT)
 BG = PAL["BG"]
 CARD = PAL["CARD"]
@@ -829,16 +1001,16 @@ class Card(QWidget):
         bottom.setColorAt(1.0, QColor(0, 0, 0, 0))
         p.fillRect(r, bottom)
 
-        # 内侧 3px 折射环：贴着边缘一圈微亮，模拟玻璃把光折进来
+        # 内侧 1px 折光环：只留一道薄棱，不再糊成一圈厚白
         stroker = QPainterPathStroker()
-        stroker.setWidth(3.0)
+        stroker.setWidth(1.0)
         ring = stroker.createStroke(path).intersected(path)
-        p.fillPath(ring, QColor(255, 255, 255, 32))
+        p.fillPath(ring, QColor(255, 255, 255, 16))
         p.restore()
 
-        # 边缘色散带：玻璃棱镜的招牌细节，极淡的蓝→白→紫，iOS 26 就是这么做的
+        # 边缘色散带：压到 1px，颜色只走 白→蓝→白，去掉了紫段
         ds = QPainterPathStroker()
-        ds.setWidth(2.6)
+        ds.setWidth(1.0)
         band = ds.createStroke(path)
         lg = QLinearGradient(r.topLeft(), r.bottomRight())
         for pos, col in PAL["CARD_DISP"]:
