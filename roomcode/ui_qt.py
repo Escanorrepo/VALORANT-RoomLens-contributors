@@ -75,7 +75,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__ as APP_VERSION
-from . import clipboard, glass, rapidocr_support, winhide
+from . import clipboard, glass, live_support, rapidocr_support, winhide
 from .assets import icon_file
 from .config import APP_TITLE, Config, data_dir
 from .controller import Controller
@@ -1037,6 +1037,27 @@ class RapidInstallThread(QThread):
             try:
                 import os
 
+                os.remove(path)
+            except OSError:
+                pass
+            self.done.emit()
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc)[:200] or exc.__class__.__name__)
+
+
+class LiveInstallThread(QThread):
+    """后台下载并安装直播组件（PyAV + numpy），进度回 UI。"""
+
+    progress = Signal(int, int)
+    done = Signal()
+    failed = Signal(str)
+
+    def run(self) -> None:
+        try:
+            path = live_support.download(lambda done, total: self.progress.emit(done, total))
+            live_support.install(path)
+            live_support.activate()
+            try:
                 os.remove(path)
             except OSError:
                 pass
@@ -2409,6 +2430,24 @@ class QtMainWindow(QMainWindow):
         card.body.addWidget(self._switch_row(
             "自动等待开播", "未开播时每 30 秒探测，开播自动连接", "live_auto_connect",
             "mdi6.clock-outline", "green"))
+
+        # 直播组件（PyAV + numpy，约 110 MB，按需下载）
+        self.live_pack_row = QWidget()
+        self.live_pack_row.setObjectName("Page")
+        lp = QHBoxLayout(self.live_pack_row)
+        lp.setContentsMargins(54, 2, 0, 6)
+        lp.setSpacing(10)
+        self.live_pack_btn = QPushButton(f"下载直播组件（约 {live_support.APPROX_MB} MB）")
+        self.live_pack_btn.setObjectName("Ghost")
+        self.live_pack_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.live_pack_btn.clicked.connect(self._install_live_pack)
+        self.live_pack_note = QLabel("")
+        self.live_pack_note.setObjectName("Faint")
+        lp.addWidget(self.live_pack_btn)
+        lp.addWidget(self.live_pack_note)
+        lp.addStretch(1)
+        card.body.addWidget(self.live_pack_row)
+        self._refresh_live_pack_row()
         return card
 
     def _settings_engine(self) -> QWidget:
@@ -3051,6 +3090,49 @@ class QtMainWindow(QMainWindow):
         self.rapid_install_btn.setText("下载失败，点这里重试")
         self.rapid_note.setText(msg)
         self.show_toast("组件下载失败，检查网络后重试", "error")
+
+    def _refresh_live_pack_row(self) -> None:
+        if not hasattr(self, "live_pack_btn"):
+            return
+        if live_support.installed():
+            self.live_pack_btn.setEnabled(False)
+            self.live_pack_btn.setText("直播组件已安装")
+            self.live_pack_note.setText("直播流识别可以直接用")
+        else:
+            self.live_pack_btn.setEnabled(True)
+            self.live_pack_btn.setText(f"下载直播组件（约 {live_support.APPROX_MB} MB）")
+            self.live_pack_note.setText("连接直播流前需要安装，只下一次")
+
+    def _install_live_pack(self) -> None:
+        if getattr(self, "_live_pack_thread", None) is not None:
+            return
+        self.live_pack_btn.setEnabled(False)
+        self.live_pack_btn.setText("正在下载 0%")
+        self.live_pack_note.setText("下载完自动解压，不用重启")
+        t = LiveInstallThread(self)
+        t.progress.connect(self._on_live_pack_progress)
+        t.done.connect(self._on_live_pack_done)
+        t.failed.connect(self._on_live_pack_failed)
+        self._live_pack_thread = t
+        t.start()
+
+    def _on_live_pack_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            self.live_pack_btn.setText(f"正在下载 {int(done * 100 / total)}%")
+        else:
+            self.live_pack_btn.setText(f"正在下载 {done // 1048576} MB")
+
+    def _on_live_pack_done(self) -> None:
+        self._live_pack_thread = None
+        self.show_toast("直播组件已安装，可以直接连直播间了", "ok")
+        self._refresh_live_pack_row()
+
+    def _on_live_pack_failed(self, msg: str) -> None:
+        self._live_pack_thread = None
+        self.live_pack_btn.setEnabled(True)
+        self.live_pack_btn.setText("下载失败，点这里重试")
+        self.live_pack_note.setText(msg)
+        self.show_toast("直播组件下载失败，检查网络后重试", "error")
 
     def _save_settings(self) -> None:
         old_toggle, old_area = self.hk_toggle, self.hk_area

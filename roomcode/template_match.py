@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import os
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # 直播组件按需安装：没装时模块仍能导入，识别时再补
+    np = None
+
 from PIL import Image
 
 from .assets import asset_path
@@ -194,6 +198,19 @@ def _recognize_roi(frame_gray: np.ndarray, roi: tuple[float, float, float, float
     return "".join(code_parts), min(scores), scores
 
 
+def _ensure_numpy():
+    """直播组件未安装时，先从用户组件目录激活再导入 numpy。"""
+    global np
+    if np is None:
+        from . import live_support
+
+        live_support.activate()
+        import numpy as _np
+
+        np = _np
+    return np
+
+
 # 覆盖全部 ROI 变体的外框（先裁这一小块再转灰度，避免对 1080p 整帧做转换）
 OUTER_ROI = (0.3780, 0.4480, 0.4420, 0.4880)
 
@@ -206,6 +223,7 @@ def recognize(frame: Image.Image) -> dict | None:
     """
     if not isinstance(frame, Image.Image):
         return None
+    _ensure_numpy()
     w, h = frame.size
     ox0, oy0, ox1, oy1 = OUTER_ROI
     box = (round(ox0 * w), round(oy0 * h), round(ox1 * w), round(oy1 * h))
@@ -234,6 +252,7 @@ def recognize(frame: Image.Image) -> dict | None:
 
 def recognize_image_file(path: str) -> dict | None:
     """测试用：从图片文件识别。"""
+    _ensure_numpy()
     with Image.open(path) as im:
         return recognize(im.convert("RGB"))
 

@@ -77,6 +77,9 @@ class LiveFeed(threading.Thread):
     # ---------------------------------------------------------------- 主循环
     def run(self) -> None:
         try:
+            from . import live_support
+
+            live_support.activate()
             import av  # 延迟导入：直播组件按需下载
         except Exception as e:
             self._emit(f"直播组件未安装：{e}", "error")

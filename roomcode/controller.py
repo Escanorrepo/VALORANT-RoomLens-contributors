@@ -135,6 +135,10 @@ class Controller:
         """连接抖音直播间并开始识别。返回 (是否成功, 失败原因)。"""
         if self.running:
             return False, "先停止当前识别"
+        from . import live_support
+
+        if not live_support.available():
+            return False, "直播组件未安装：更多设置 → 直播流 → 下载直播组件"
         rid = douyin_live.parse_web_rid(url_or_rid)
         if not rid:
             return False, "没从链接里找到直播间号"
