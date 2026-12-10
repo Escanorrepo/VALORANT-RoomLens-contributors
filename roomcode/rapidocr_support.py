@@ -15,7 +15,8 @@ import zipfile
 
 ASSET = "RapidOCR-pack.zip"
 REPO = "Escanorrepo/VALORANT-RoomLens-contributors"
-GITHUB_URL = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
+# 组件包固定在 v1.2.3 Release，与该文件的 SHA256 常量一一对应（latest 会随版本漂移）
+GITHUB_URL = f"https://github.com/{REPO}/releases/download/v1.2.3/{ASSET}"
 # 国内直连 GitHub 大文件经常卡住，走 CDN 主源，GitHub 作兜底
 CDN_URL = "https://aka.doubaocdn.com/s/myOGoovEmN"
 URLS = [CDN_URL, GITHUB_URL]
