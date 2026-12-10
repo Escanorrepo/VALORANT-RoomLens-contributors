@@ -75,14 +75,14 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__ as APP_VERSION
-from . import clipboard, glass, identity, live_support, rapidocr_support, winhide
+from . import clipboard, donate, glass, identity, live_support, rapidocr_support, winhide
 from .assets import icon_file
 from .config import APP_TITLE, Config, data_dir
 from .controller import Controller
 from .extractor import STRICT_RE
 from .hotkey import HOTKEY_CHOICES, GlobalHotkeys, hotkey_label
 from .ocr_engine import engine_status, find_tesseract, prewarm_tesseract
-from .update import DEFAULT_REPO  # noqa: F401  (保留供更新模块复用)
+from .update import DEFAULT_REPO, forced as update_forced  # noqa: F401  (保留 DEFAULT_REPO 供更新模块复用)
 
 FONT_UI = "Segoe UI Variable"
 FONT_EN = "Segoe UI Variable"
@@ -1069,9 +1069,10 @@ class LiveInstallThread(QThread):
 class UpdateDialog(QDialog):
     """发现新版本：说明更新内容，一键下载并安装，可跳过该版本。"""
 
-    def __init__(self, parent: QWidget | None, info: dict, cfg: Config):
+    def __init__(self, parent: QWidget | None, info: dict, cfg: Config, force: bool = False):
         super().__init__(parent)
         self.info = info
+        self.force = force
         self.cfg = cfg
         self._thread: DownloadThread | None = None
         self._cancel = threading.Event()
@@ -1104,15 +1105,26 @@ class UpdateDialog(QDialog):
         lay.setContentsMargins(26, 22, 26, 22)
         lay.setSpacing(12)
 
-        title = QLabel(f"发现新版本  v{info.get('version') or ''}")
+        title = QLabel(
+            f"必须更新  v{info.get('version') or ''}" if self.force
+            else f"发现新版本  v{info.get('version') or ''}"
+        )
         title.setStyleSheet(f"color: {TEXT}; font-size: 19px; font-weight: 700;")
 
         size_text = updater_size(info.get("asset_size") or 0)
-        subtitle = QLabel(f"当前 v{APP_VERSION}   ·   安装包 {size_text}")
+        subtitle = QLabel(
+            f"当前 v{APP_VERSION} 已被停用   ·   安装包 {size_text}" if self.force
+            else f"当前 v{APP_VERSION}   ·   安装包 {size_text}"
+        )
         subtitle.setObjectName("Muted")
 
         lay.addWidget(title)
         lay.addWidget(subtitle)
+        if self.force:
+            must = QLabel("这一版加了打赏入口，所有旧版本从这里统一升上去；更新前无法开始识别。")
+            must.setWordWrap(True)
+            must.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+            lay.addWidget(must)
         lay.addSpacing(2)
 
         notes = _clean_notes(info.get("body") or "")
@@ -1131,6 +1143,8 @@ class UpdateDialog(QDialog):
         self.skip_box = QCheckBox("以后不再提示这个版本")
         self.skip_box.setStyleSheet(f"QCheckBox {{ color: {MUTED}; font-size: 12px; }}"
                                     f"QCheckBox::indicator {{ width: 15px; height: 15px; }}")
+        if self.force:
+            self.skip_box.hide()
         lay.addWidget(self.skip_box)
 
         # 进度区（下载时才显示）
@@ -1163,7 +1177,7 @@ class UpdateDialog(QDialog):
         lay.addSpacing(4)
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
-        self.btn_later = QPushButton("稍后")
+        self.btn_later = QPushButton("退出程序" if self.force else "稍后")
         self.btn_later.setObjectName("Ghost")
         self.btn_later.setFixedHeight(38)
         self.btn_later.setMinimumWidth(96)
@@ -1196,21 +1210,37 @@ class UpdateDialog(QDialog):
         if self._thread is not None:
             self._cancel.set()
             return
+        if self.force:
+            QApplication.quit()
+            return
         self._remember_skip()
         self.reject()
 
     def closeEvent(self, event) -> None:
+        # 强制更新时不允许把窗口关掉溜回主界面，只能更新或退出程序
+        if self.force and not (self._thread is not None and self._thread.isRunning()):
+            event.ignore()
+            return
         if self._thread is not None and self._thread.isRunning():
             self._cancel.set()
         else:
             self._remember_skip()
         super().closeEvent(event)
 
+    def keyPressEvent(self, event) -> None:
+        if self.force and event.key() == Qt.Key.Key_Escape:
+            event.ignore()
+            return
+        super().keyPressEvent(event)
+
     def _update(self) -> None:
         if not self.info.get("asset_url"):
             page = self.info.get("page") or self.info.get("zip_url") or ""
             if page:
                 webbrowser.open(page)
+            if self.force:
+                QApplication.quit()
+                return
             self.reject()
             return
 
@@ -1298,6 +1328,10 @@ def _clean_notes(body: str) -> str:
         line = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
         line = re.sub(r"`(.+?)`", r"\1", line)
         line = re.sub(r"\[(.+?)\]\((.+?)\)", r"\1", line)
+        # 强制更新是给程序看的标记，不当作更新说明显示给用户
+        line = re.sub(r"\[\s*force(?:\s*:\s*v?[0-9.]*)?\s*\]", "", line, flags=re.I).strip()
+        if not line:
+            continue
         lines.append(line)
         if len(lines) >= 7:
             break
@@ -1635,6 +1669,8 @@ class QtMainWindow(QMainWindow):
     def _sync_theme_button(self) -> None:
         name = "mdi6.weather-sunny" if self._theme == "dark" else "mdi6.weather-night"
         _set_btn_icon(self.theme_btn, name, MUTED, 17)
+        if hasattr(self, "donate_btn"):
+            _set_btn_icon(self.donate_btn, "mdi6.heart-outline", "#E5484D", 16)
 
     def _toggle_theme(self) -> None:
         self._switch_theme("light" if self._theme == "dark" else "dark")
@@ -1702,6 +1738,7 @@ class QtMainWindow(QMainWindow):
 
     def _restyle_dynamic(self) -> None:
         """QSS 管不到、代码里直接 setStyleSheet 过的控件，在这里统一重刷。"""
+        self._style_anti_piracy()
         try:
             self.logo.setStyleSheet(
                 f"color: {TEXT}; font-family: {FONT_STACK}; font-size: 24px;"
@@ -1882,6 +1919,16 @@ class QtMainWindow(QMainWindow):
         self.status_pill.setStyleSheet(f"color: {OK}; font-size: 14px; font-weight: 600;")
         row.addWidget(self.status_pill)
 
+        # 打赏：和主题按钮并排的小胶囊，心形图标，不弹窗、进出都不打扰
+        self.donate_btn = QPushButton("打赏")
+        self.donate_btn.setObjectName("Ghost")
+        self.donate_btn.setFixedHeight(30)
+        self.donate_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.donate_btn.setToolTip("支持作者（完全自愿，不打赏也能用全部功能）")
+        _set_btn_icon(self.donate_btn, "mdi6.heart-outline", "#E5484D", 16)
+        self.donate_btn.clicked.connect(self._jump_donate)
+        row.addWidget(self.donate_btn)
+
         # 主题切换：浅色显示月亮（去深夜），深色显示太阳（回到白天）
         self.theme_btn = QPushButton()
         self.theme_btn.setObjectName("Mini")
@@ -2056,7 +2103,9 @@ class QtMainWindow(QMainWindow):
             pass
         self.cfg.set("source", source, save=False)
         run = bool(self.ctrl.running)
-        self.main_btn.setText(f"{'停止' if run else '开始'}识别  {self.hk_toggle}")
+        btn = getattr(self, "main_btn", None)  # 构造期 source_seg 先于主按钮创建
+        if btn is not None:
+            btn.setText(f"{'停止' if run else '开始'}识别  {self.hk_toggle}")
         self.result_hint.setText(
             "粘贴直播间链接，点「连接」开始" if source == "live" else "等待开始识别"
         )
@@ -2282,31 +2331,62 @@ class QtMainWindow(QMainWindow):
         return card
 
     # ---------------------------------------------------------------- 关于页
+    def _style_anti_piracy(self) -> None:
+        """警示条配色跟随主题：浅色用暖白底，深色改成暗红玻璃，不刺眼。"""
+        banner = getattr(self, "_piracy_banner", None)
+        if banner is None:
+            return
+        if getattr(self, "_theme", "light") == "dark":
+            bg, bd = "rgba(192, 57, 43, 0.22)", "rgba(255, 122, 100, 0.34)"
+            t1c, t2c = "#FF9182", "#DFB3AB"
+        else:
+            bg, bd = "#FFF2EE", "#FFD0C2"
+            t1c, t2c = "#C0392B", "#8A4B3A"
+        banner.setStyleSheet(
+            f"QFrame#AntiPiracyBanner {{ background: {bg}; border: 1px solid {bd};"
+            " border-radius: 16px; }"
+        )
+        self._piracy_title.setStyleSheet(f"color: {t1c}; font-size: 19px; font-weight: 700;")
+        self._piracy_text.setStyleSheet(f"color: {t2c}; font-size: 12px;")
+
     def _build_about_page(self) -> QWidget:
         page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(14)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea()
+        self.about_scroll = scroll
+        scroll.setWidgetResizable(True)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        holder = QWidget()
+        lay = QVBoxLayout(holder)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(12)
 
         banner = QFrame()
         banner.setObjectName("AntiPiracyBanner")
-        banner.setStyleSheet(
-            "QFrame#AntiPiracyBanner { background: #FFF2EE; border: 1px solid #FFD0C2;"
-            " border-radius: 16px; }"
-        )
         bl = QVBoxLayout(banner)
         bl.setContentsMargins(18, 14, 18, 14)
         bl.setSpacing(6)
         t1 = QLabel(identity.ANTI_PIRACY_TITLE)
-        t1.setStyleSheet("color: #C0392B; font-size: 19px; font-weight: 700;")
         t2 = QLabel(identity.ANTI_PIRACY_TEXT)
         t2.setWordWrap(True)
-        t2.setStyleSheet("color: #8A4B3A; font-size: 12px;")
         bl.addWidget(t1)
         bl.addWidget(t2)
+        self._piracy_banner = banner
+        self._piracy_title = t1
+        self._piracy_text = t2
+        self._style_anti_piracy()
         lay.addWidget(banner)
 
+        two = QHBoxLayout()
+        two.setSpacing(14)
+
         info = Card("关于")
+        info.body.setSpacing(6)
         head = SettingRow("mdi6.shield-check-outline", "blue")
         name = QLabel("RoomLens")
         name.setStyleSheet(f"color: {TEXT}; font-size: 17px; font-weight: 600;")
@@ -2338,6 +2418,7 @@ class QtMainWindow(QMainWindow):
         verify.setContentsMargins(54, 0, 0, 0)
         info.body.addWidget(verify)
 
+        info.body.addStretch(1)
         row = QHBoxLayout()
         row.setContentsMargins(54, 0, 0, 0)
         row.setSpacing(8)
@@ -2355,7 +2436,10 @@ class QtMainWindow(QMainWindow):
         diag.clicked.connect(self._copy_diag)
         row.addWidget(diag)
         info.body.addLayout(row)
-        lay.addWidget(info)
+        two.addWidget(info, 3)
+
+        two.addWidget(self._build_donate_card(), 2)
+        lay.addLayout(two)
 
         card = Card("使用前须知 · 免责声明")
         box = QTextBrowser()
@@ -2364,9 +2448,70 @@ class QtMainWindow(QMainWindow):
             box.setPlainText(DISCLAIMER_TEXT)
         except Exception:
             box.setPlainText("免责声明文本不可用")
-        card.body.addWidget(box, 1)
-        lay.addWidget(card, 1)
+        box.setFixedHeight(76)
+        card.body.addWidget(box)
+        lay.addWidget(card)
+        lay.addStretch(1)
+        scroll.setWidget(holder)
+        outer.addWidget(scroll, 1)
         return page
+
+    def _build_donate_card(self) -> Card:
+        """打赏卡片：一张收款码，不弹窗、不锁功能、不校验。"""
+        card = Card("支持作者")
+        self.donate_card = card
+
+        qr_file = donate.qr_path()
+        pix = QPixmap(qr_file) if qr_file else QPixmap()
+        holder = QFrame()
+        holder.setObjectName("DonateQR")
+        holder.setFixedSize(152, 152)
+        holder.setStyleSheet(
+            "QFrame#DonateQR { background: #FFFFFF; border: 1px solid #E6EAF2;"
+            " border-radius: 14px; }"
+        )
+        hl = QVBoxLayout(holder)
+        hl.setContentsMargins(8, 8, 8, 8)
+        if not pix.isNull():
+            pic = QLabel()
+            pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pic.setPixmap(
+                pix.scaled(
+                    134,
+                    134,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            hl.addWidget(pic)
+        else:
+            miss = QLabel("收款码未放置\n\nassets\\donate_alipay.png")
+            miss.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            miss.setWordWrap(True)
+            miss.setStyleSheet(f"color: {FAINT}; font-size: 10px; border: none;")
+            hl.addWidget(miss)
+
+        qr_row = QHBoxLayout()
+        qr_row.addStretch(1)
+        qr_row.addWidget(holder)
+        qr_row.addStretch(1)
+        card.body.addLayout(qr_row)
+
+        t = QLabel("请作者喝杯奶茶")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+        d = QLabel(donate.TEXT)
+        d.setWordWrap(True)
+        d.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
+        note = QLabel("支付宝扫码 · " + donate.NOTE)
+        note.setWordWrap(True)
+        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        note.setStyleSheet(f"color: {FAINT}; font-size: 11px;")
+        card.body.addWidget(t)
+        card.body.addWidget(d)
+        card.body.addWidget(note)
+        card.body.addStretch(1)
+        return card
 
     # ---------------------------------------------------------------- 设置页
     def _build_settings_page(self) -> QWidget:
@@ -2826,6 +2971,20 @@ class QtMainWindow(QMainWindow):
             self.result_hint.setText(f"识别成功（{at}）")
             self.result_hint.setStyleSheet(f"color: {OK};")
 
+    def _jump_donate(self) -> None:
+        """顶部打赏按钮：跳到关于页的打赏卡片。"""
+        self.tabs.set_index(1)
+        QTimer.singleShot(160, self._reveal_donate)
+
+    def _reveal_donate(self) -> None:
+        card = getattr(self, "donate_card", None)
+        if card is None:
+            return
+        try:
+            self.about_scroll.ensureWidgetVisible(card, 0, 18)
+        except Exception:
+            pass
+
     def on_correction(self, old: str, new: str) -> None:
         self.code_label.setText(new)
         self.code_label.setStyleSheet(self._code_style(True))
@@ -2948,12 +3107,31 @@ class QtMainWindow(QMainWindow):
             return
 
         skip = str(self.cfg.get("update_skip_version") or "")
-        if not manual and skip == str(info.get("tag") or ""):
+        if not manual and skip == str(info.get("tag") or "") and not update_forced(info):
             return
 
         self.update_hint.setText(f"↑ 新版本 {latest}")
         self.update_hint.show()
+        if update_forced(info):
+            self._lock_for_update(info)
         self._show_update(info)
+
+    def _lock_for_update(self, info: dict) -> None:
+        """强制更新期间冻结识别：按钮禁用、热键不再生效。"""
+        self._update_lock = True
+        try:
+            self.ctrl.stop()
+        except Exception:
+            pass
+        try:
+            self.main_btn.setEnabled(False)
+            self.main_btn.setText("请先更新")
+        except Exception:
+            pass
+        self.result_hint.setText(
+            f"v{info.get('version')} 为强制更新，装好之后才能继续识别"
+        )
+        self.result_hint.setStyleSheet(f"color: {WARN};")
 
     def _open_update_hint(self) -> None:
         if self._latest_info:
@@ -2970,7 +3148,7 @@ class QtMainWindow(QMainWindow):
     def _show_update(self, info: dict) -> None:
         if self._update_dialog is not None and self._update_dialog.isVisible():
             return
-        dialog = UpdateDialog(self, info, self.cfg)
+        dialog = UpdateDialog(self, info, self.cfg, force=update_forced(info))
         dialog.adjustSize()
         geo = self.geometry()
         dialog.move(
@@ -3226,6 +3404,8 @@ class QtMainWindow(QMainWindow):
             self.footer_hint.setStyleSheet(f"color: {MUTED}; font-size: 13px;")
 
     def _on_hotkey(self, action: str) -> None:
+        if getattr(self, "_update_lock", False):
+            return
         if action == "toggle":
             self.ctrl.status_queue.put(("__toggle__", "hotkey"))
         elif action == "area":
@@ -3327,3 +3507,7 @@ def run(cfg: Config | None = None, skip_disclaimer: bool = False,
         QTimer.singleShot(auto_close_ms, app.quit)
         QTimer.singleShot(300, lambda: print("SELFTEST OK"))
     app.exec()
+
+
+
+

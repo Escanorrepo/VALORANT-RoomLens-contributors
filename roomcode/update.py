@@ -21,6 +21,24 @@ API_LATEST = "https://api.github.com/repos/{repo}/releases/latest"
 
 _UA = f"RoomLens/{__version__}"
 _SHA_RE = re.compile(r"[0-9a-fA-F]{64}")
+# 发布说明里出现 [force] / [force:1.2.5] 表示这一版强制更新（少了它就不让用）
+_FORCE_RE = re.compile(r"\[\s*force(?:\s*:\s*v?([0-9][0-9.]*))?\s*\]", re.I)
+
+
+def parse_force(body: str, version: str) -> tuple[bool, str]:
+    """从发布说明里读出强制更新标记；[force] 表示最低版本就是这一版。"""
+    match = _FORCE_RE.search(body or "")
+    if not match:
+        return False, ""
+    return True, (match.group(1) or version)
+
+
+def forced(info: dict | None) -> bool:
+    """这一版是否强制当前安装更新（新版本没被标记强制就不再打扰）。"""
+    if not info or not info.get("force"):
+        return False
+    need = str(info.get("min_version") or info.get("version") or "")
+    return parse_version(__version__) < parse_version(need)
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -102,13 +120,19 @@ def fetch_release(repo: str = "", timeout: float = 4.0) -> dict | None:
                 sha_asset = asset
                 break
 
+    body = str(payload.get("body") or "")
+    version = tag.lstrip("vV")
+    force, min_version = parse_force(body, version)
+
     return {
         "tag": tag,
-        "version": tag.lstrip("vV"),
+        "version": version,
         "page": page,
-        "body": str(payload.get("body") or ""),
+        "body": body,
         "published": str(payload.get("published_at") or ""),
         "newer": is_newer(tag, __version__),
+        "force": force,
+        "min_version": min_version,
         "asset_name": str(setup.get("name") or "") if setup else "",
         "asset_url": str(setup.get("browser_download_url") or "") if setup else "",
         "asset_size": int(setup.get("size") or 0) if setup else 0,

@@ -66,6 +66,14 @@ if (Test-Path "version_info.txt") {
     $pyArgs += @("--version-file", "version_info.txt")
 }
 
+# Donation QR is not in git (personal payment code); bundle it only when present
+if (Test-Path "assets\donate_alipay.png") {
+    $pyArgs += @("--add-data", "assets\donate_alipay.png;assets")
+    Write-Host "      Donation QR: bundled"
+} else {
+    Write-Host "      Donation QR: not present (about page will show a placeholder)"
+}
+
 # Build fingerprint (short commit + date) shown in the About page and diag copy
 $buildCommit = "dev"
 try { $buildCommit = (& git rev-parse --short HEAD 2>$null) } catch { }

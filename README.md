@@ -89,11 +89,11 @@
 
 ### 方式一：安装包（推荐）
 
-从 Releases 下载 `RoomLens-1.2.4-setup.exe`，双击按向导安装。装到当前用户目录（`%LOCALAPPDATA%\Programs\RoomLens`），不需要管理员权限，自带开始菜单与卸载项；安装向导会先显示免责声明。
+从 Releases 下载 `RoomLens-1.2.5-setup.exe`，双击按向导安装。装到当前用户目录（`%LOCALAPPDATA%\Programs\RoomLens`），不需要管理员权限，自带开始菜单与卸载项；安装向导会先显示免责声明。
 
 ### 方式二：免安装包
 
-从 Releases 下载 `RoomLens-1.2.4-win64.zip`，解压后双击 `RoomLens.exe`。
+从 Releases 下载 `RoomLens-1.2.5-win64.zip`，解压后双击 `RoomLens.exe`。
 `_internal` 目录必须与 exe 放在一起。
 
 ### 方式三：从源码运行
@@ -149,6 +149,16 @@ python app.py
 4. 安装结束自动重新打开新版；任何一步失败都会退回发布页，手动下载兜底。
 
 配置文件：`%APPDATA%\RoomCodeReader\config.json`，卸载时删掉该目录即可。
+
+维护者发布时在 Release 说明里加 `[force]`（或 `[force:1.2.5]` 指定最低版本）即为强制更新：客户端没有「稍后」、不能跳过、关不掉窗口，识别按钮与热键一起冻结，只能更新或退出。不加标记就是普通提示。
+
+### 打赏
+
+工具本身完全免费，打赏纯属自愿，不打赏也能用全部功能。
+
+- 顶栏「打赏」按钮跳转到关于页的收款码卡片，没有弹窗、不拦识别。
+- 想换自己的收款码：把图片放到 `%APPDATA%\RoomCodeReader\donate.png`，优先于程序内置的 `assets\donate_alipay.png`，改完重启即可。
+- 源码构建且没放图时显示占位提示，功能不受影响。
 
 ## 工作原理
 

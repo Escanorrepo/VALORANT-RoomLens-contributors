@@ -26,3 +26,6 @@ desktop.ini
 
 # ---- 打包输出 ----
 release/
+# ---- 作者本人的收款码（含个人支付信息，不入库）----
+assets/donate_alipay.png
+
