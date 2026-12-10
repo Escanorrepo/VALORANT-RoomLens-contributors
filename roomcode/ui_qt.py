@@ -2629,43 +2629,61 @@ class QtMainWindow(QMainWindow):
         return page
 
     def _build_donate_card(self) -> Card:
-        """打赏卡片：一张收款码，不弹窗、不锁功能、不校验。"""
+        """打赏卡片：支付宝与微信两张码并排，不弹窗、不锁功能、不校验。"""
         card = Card("支持作者")
         self.donate_card = card
 
-        qr_file = donate.qr_path()
-        pix = QPixmap(qr_file) if qr_file else QPixmap()
-        holder = QFrame()
-        holder.setObjectName("DonateQR")
-        holder.setFixedSize(152, 152)
-        holder.setStyleSheet(
-            "QFrame#DonateQR { background: #FFFFFF; border: 1px solid #E6EAF2;"
-            " border-radius: 14px; }"
-        )
-        hl = QVBoxLayout(holder)
-        hl.setContentsMargins(8, 8, 8, 8)
-        if not pix.isNull():
-            pic = QLabel()
-            pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            pic.setPixmap(
-                pix.scaled(
-                    134,
-                    134,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
+        def qr_box(path: str, fallback: str, caption: str) -> QWidget:
+            box = QWidget()
+            col = QVBoxLayout(box)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(6)
+
+            holder = QFrame()
+            holder.setObjectName("DonateQR")
+            holder.setFixedSize(140, 140)
+            holder.setStyleSheet(
+                "QFrame#DonateQR { background: #FFFFFF; border: 1px solid #E6EAF2;"
+                " border-radius: 14px; }"
             )
-            hl.addWidget(pic)
-        else:
-            miss = QLabel("收款码未放置\n\nassets\\donate_alipay.png")
-            miss.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            miss.setWordWrap(True)
-            miss.setStyleSheet(f"color: {FAINT}; font-size: 10px; border: none;")
-            hl.addWidget(miss)
+            hl = QVBoxLayout(holder)
+            hl.setContentsMargins(8, 8, 8, 8)
+            pix = QPixmap(path) if path else QPixmap()
+            if not pix.isNull():
+                pic = QLabel()
+                pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                pic.setPixmap(
+                    pix.scaled(
+                        124,
+                        124,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                hl.addWidget(pic)
+            else:
+                miss = QLabel(fallback)
+                miss.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                miss.setWordWrap(True)
+                miss.setStyleSheet(f"color: {FAINT}; font-size: 10px; border: none;")
+                hl.addWidget(miss)
+
+            col.addWidget(holder, 0, Qt.AlignmentFlag.AlignHCenter)
+            cap = QLabel(caption)
+            cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cap.setStyleSheet(f"color: {FAINT}; font-size: 10.5px;")
+            col.addWidget(cap)
+            return box
 
         qr_row = QHBoxLayout()
+        qr_row.setSpacing(14)
         qr_row.addStretch(1)
-        qr_row.addWidget(holder)
+        qr_row.addWidget(
+            qr_box(donate.qr_path(), "收款码未放置\n\nassets\\donate_alipay.png", "支付宝")
+        )
+        qr_row.addWidget(
+            qr_box(donate.wechat_path(), "赞赏码未放置\n\nassets\\donate_wechat.png", "微信赞赏")
+        )
         qr_row.addStretch(1)
         card.body.addLayout(qr_row)
 
@@ -2675,7 +2693,7 @@ class QtMainWindow(QMainWindow):
         d = QLabel(donate.TEXT)
         d.setWordWrap(True)
         d.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
-        note = QLabel("支付宝扫码 · " + donate.NOTE)
+        note = QLabel("支付宝 / 微信扫码 · " + donate.NOTE)
         note.setWordWrap(True)
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         note.setStyleSheet(f"color: {FAINT}; font-size: 11px;")

@@ -40,3 +40,21 @@ def qr_path() -> str:
 
 def has_qr() -> bool:
     return bool(qr_path())
+
+
+def wechat_path() -> str:
+    """微信赞赏码：允许用 donate_wechat.* 覆盖，找不到就返回空串。"""
+    override = os.path.join(str(data_dir()), "donate_wechat")
+    for ext in _EXTS:
+        p = override + ext
+        if os.path.isfile(p):
+            return p
+    for name in ("donate_wechat.png", "donate_wechat.jpg", "donate_wechat.webp"):
+        p = asset_path(name)
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def has_wechat() -> bool:
+    return bool(wechat_path())

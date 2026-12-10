@@ -31,6 +31,21 @@ jobs:
         run: python -m unittest discover -s tests -v
         shell: pwsh
 
+      - name: Fetch donation QR codes
+        shell: pwsh
+        run: |
+          # Payment QR codes stay out of git; pull the official ones at build time.
+          New-Item -ItemType Directory -Force assets | Out-Null
+          $map = @{ "donate_alipay.png" = "donate_alipay.png"; "donate_wechat_app.png" = "donate_wechat.png" }
+          foreach ($src in $map.Keys) {
+            try {
+              Invoke-WebRequest "https://roomlens.pages.dev/assets/$src" -OutFile "assets/$($map[$src])" -UseBasicParsing
+              Write-Host "fetched $src -> $($map[$src])"
+            } catch {
+              Write-Warning "donation QR missing: $src ($_)"
+            }
+          }
+
       - name: Build
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         run: |
@@ -39,6 +54,8 @@ jobs:
             --icon assets/icon.ico `
             --add-data "assets\icon.ico;assets" `
             --add-data "assets\font_tpl;assets\font_tpl" `
+            --add-data "assets\donate_alipay.png;assets" `
+            --add-data "assets\donate_wechat.png;assets" `
             --version-file version_info.txt `
             --collect-data qtawesome `
             --collect-all winrt `
