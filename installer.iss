@@ -6,7 +6,7 @@
 ; 与绿色版 zip 行为一致；卸载项写在 HKCU。
 
 #define AppName "RoomLens"
-#define AppVersion "1.2.0"
+#define AppVersion "1.2.1"
 #define AppPublisher "Escanorrepo"
 #define AppURL "https://github.com/Escanorrepo/VALORANT-RoomLens-contributors"
 #define AppExe "RoomLens.exe"

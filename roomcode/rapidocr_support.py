@@ -17,9 +17,9 @@ ASSET = "RapidOCR-pack.zip"
 REPO = "Escanorrepo/VALORANT-RoomLens-contributors"
 GITHUB_URL = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
 # 国内直连 GitHub 大文件经常卡住，走 CDN 主源，GitHub 作兜底
-CDN_URL = "https://aka.doubaocdn.com/s/zEFoU7ArCA"
+CDN_URL = "https://aka.doubaocdn.com/s/myOGoovEmN"
 URLS = [CDN_URL, GITHUB_URL]
-APPROX_MB = 90
+APPROX_MB = 105
 
 
 def vendor_dir() -> str:
