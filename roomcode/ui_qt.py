@@ -466,7 +466,7 @@ DANGER = PAL["DANGER"]
 SOFT_BG = PAL["SOFT_BG"]
 
 GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$")
-DEFAULT_W, DEFAULT_H = 1180, 820
+DEFAULT_W, DEFAULT_H = 1240, 860
 
 
 def squircle_path(rect: QRectF, radius: float) -> QPainterPath:
@@ -1655,6 +1655,60 @@ class DisclaimerDialog(QDialog):
         return dlg.exec() == QDialog.DialogCode.Accepted
 
 
+# --------------------------------------------------------------------- 直播大窗
+class LivePreviewDialog(QDialog):
+    """直播画面放大查看：独立窗口，按窗口比例缩放，Esc 关闭。"""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("直播预览")
+        self.resize(1280, 720)
+        self.setMinimumSize(720, 420)
+        self.setStyleSheet(QSS)
+        self._frame: Image.Image | None = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 10)
+        lay.setSpacing(8)
+
+        self.label = QLabel("等待直播画面…")
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.label.setStyleSheet(
+            f"background: {PAL['PREVIEW_BG']}; border: none; border-radius: 12px;"
+            f" color: {FAINT}; font-size: 13px;"
+        )
+        lay.addWidget(self.label, 1)
+
+        tip = QLabel("Esc 关闭 · 画面按窗口比例缩放")
+        tip.setObjectName("Faint")
+        lay.addWidget(tip)
+
+    def set_frame(self, img: Image.Image) -> None:
+        self._frame = img
+        self._render()
+
+    def _render(self) -> None:
+        if self._frame is None:
+            return
+        try:
+            w = max(1, self.label.width())
+            h = max(1, self.label.height())
+            sw, sh = self._frame.size
+            scale = min(w / max(1, sw), h / max(1, sh))
+            nw, nh = max(1, int(sw * scale)), max(1, int(sh * scale))
+            resized = self._frame.convert("RGB").resize((nw, nh), Image.Resampling.BILINEAR)
+            data = resized.tobytes("raw", "RGB")
+            qimg = QImage(data, nw, nh, nw * 3, QImage.Format.Format_RGB888).copy()
+            self.label.setPixmap(QPixmap.fromImage(qimg))
+        except Exception:
+            pass
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._render()
+
+
 # --------------------------------------------------------------------- 主窗口
 class QtMainWindow(QMainWindow):
     def __init__(self, cfg: Config | None = None, skip_disclaimer: bool = False):
@@ -1666,6 +1720,8 @@ class QtMainWindow(QMainWindow):
         self._hist_cache = None
         self._update_page = ""
         self._latest_info: dict | None = None
+        self._live_dialog: LivePreviewDialog | None = None
+        self._live_frame_img: Image.Image | None = None
         self._update_dialog: UpdateDialog | None = None
         self._capture_hide_ok = False
         self._selector: AreaSelector | None = None
@@ -1678,7 +1734,7 @@ class QtMainWindow(QMainWindow):
 
         self.setWindowTitle(APP_TITLE)
         self.resize(DEFAULT_W, DEFAULT_H)
-        self.setMinimumSize(1080, 740)
+        self.setMinimumSize(1100, 780)
         apply_palette(str(self.cfg.get("theme") or "light"))
         self._theme = str(self.cfg.get("theme") or "light")
         self._theming = False
@@ -2185,7 +2241,14 @@ class QtMainWindow(QMainWindow):
                 self.source_seg.set_index(idx)
         except Exception:
             pass
+        self._set_left_width(idx == 1)
         return page
+
+    def _set_left_width(self, live: bool) -> None:
+        try:
+            self.left_stack.setFixedWidth(480 if live else 356)
+        except Exception:
+            pass
 
     def _build_screen_left(self) -> QWidget:
         w = QWidget()
@@ -2201,7 +2264,7 @@ class QtMainWindow(QMainWindow):
 
     def _build_live_left(self) -> QWidget:
         w = QWidget()
-        w.setFixedWidth(356)
+        w.setFixedWidth(480)
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
@@ -2230,10 +2293,21 @@ class QtMainWindow(QMainWindow):
 
         self.live_preview = QLabel("直播画面会显示在这里")
         self.live_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.live_preview.setFixedHeight(150)
+        self.live_preview.setFixedHeight(270)
         self.live_preview.setWordWrap(True)
         self.live_preview.setStyleSheet(self._live_preview_style(False))
+        self.live_preview.installEventFilter(self)
         card.body.addWidget(self.live_preview)
+
+        preview_row = QHBoxLayout()
+        preview_row.addStretch(1)
+        self.live_expand_btn = QPushButton("放大查看")
+        self.live_expand_btn.setObjectName("Ghost")
+        self.live_expand_btn.setFixedHeight(30)
+        self.live_expand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.live_expand_btn.clicked.connect(self._open_live_preview)
+        preview_row.addWidget(self.live_expand_btn)
+        card.body.addLayout(preview_row)
 
         tip = QLabel("裁取位置按 1080p 实测锁定，其他分辨率自动换算，不用手动框选。")
         tip.setObjectName("Faint")
@@ -2269,6 +2343,7 @@ class QtMainWindow(QMainWindow):
             self.left_stack.setCurrentIndex(index)
         except Exception:
             pass
+        self._set_left_width(index == 1)
         try:
             self.ctrl.set_source(source)
         except Exception:
@@ -2313,16 +2388,30 @@ class QtMainWindow(QMainWindow):
             self.live_status.setText("● 未开播 · 每 30 秒自动探测，开播自动连")
             self.live_status.setStyleSheet(f"color: {WARN}; font-size: 12px;")
 
+    def _open_live_preview(self) -> None:
+        if self._live_dialog is None:
+            self._live_dialog = LivePreviewDialog(self)
+        if self._live_frame_img is not None:
+            self._live_dialog.set_frame(self._live_frame_img)
+        self._live_dialog.show()
+        self._live_dialog.raise_()
+        self._live_dialog.activateWindow()
+
     def _show_live_preview(self, img: Image.Image) -> None:
         try:
+            self._live_frame_img = img.copy()
             w, h = img.size
-            scale = min(316 / max(1, w), 162 / max(1, h))
+            bw = max(1, self.live_preview.width() - 8)
+            bh = max(1, self.live_preview.height() - 8)
+            scale = min(bw / max(1, w), bh / max(1, h))
             nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
             resized = img.convert("RGB").resize((nw, nh), Image.Resampling.BILINEAR)
             data = resized.tobytes("raw", "RGB")
             qimg = QImage(data, nw, nh, nw * 3, QImage.Format.Format_RGB888).copy()
             self.live_preview.setStyleSheet(self._live_preview_style(True))
             self.live_preview.setPixmap(QPixmap.fromImage(qimg))
+            if self._live_dialog is not None and self._live_dialog.isVisible():
+                self._live_dialog.set_frame(self._live_frame_img)
         except Exception:
             pass
 
@@ -3351,8 +3440,12 @@ class QtMainWindow(QMainWindow):
 
     def eventFilter(self, obj, event) -> bool:
         # 双击结果大字直接复制，比去点小按钮顺手
-        if obj is self.code_label and event.type() == QEvent.Type.MouseButtonDblClick:
+        if obj is getattr(self, "code_label", None) and event.type() == QEvent.Type.MouseButtonDblClick:
             self.ctrl.copy_last()
+            return True
+        # 双击直播预览直接开大窗
+        if obj is getattr(self, "live_preview", None) and event.type() == QEvent.Type.MouseButtonDblClick:
+            self._open_live_preview()
             return True
         return super().eventFilter(obj, event)
 
